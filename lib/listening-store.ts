@@ -1,0 +1,385 @@
+export const CONTINUE_LISTENING_STORAGE_KEY = 'rec-music-continue-listening-v1';
+export const LISTEN_STATS_STORAGE_KEY = 'rec-music-listen-stats-v1';
+export const FAVORITES_STORAGE_KEY = 'rec-music-favorites-v1';
+export const DEVICE_ID_STORAGE_KEY = 'rec-music-device-id-v1';
+export const DEVICE_NAME_STORAGE_KEY = 'rec-music-device-name-v1';
+export const ACCOUNT_NAME_PROMPT_DONE_KEY = 'rec-music-account-name-prompt-done-v1';
+export const LISTENING_CHANGE_EVENT = 'rec-music-listening-change';
+
+export interface ContinueListeningEntry {
+  slug: string;
+  title: string;
+  singer: string;
+  badgeLabel?: string;
+  imageUrl?: string;
+  positionSec: number;
+  durationSec: number;
+  playCount: number;
+  listenSeconds: number;
+  updatedAt: string;
+}
+
+export interface LocalListenStats {
+  totalListenSeconds: number;
+  totalPlays: number;
+}
+
+export interface LocalFavoriteEntry {
+  slug: string;
+  title?: string;
+  singer?: string;
+  image_url?: string;
+  created_at: string;
+}
+
+export const NEAR_END_COMPLETION_THRESHOLD_SEC = 10;
+
+export function detectDeviceTypeLabel(): string {
+  if (typeof navigator === 'undefined') return 'Dispositivo';
+  const ua = navigator.userAgent || '';
+  if (/smart-tv|smarttv|tizen|web0s|webos|bravia|appletv|crkey|aft[a-z0-9]+/i.test(ua)) {
+    return 'Smart TV';
+  }
+  if (/iphone/i.test(ua)) return 'iPhone';
+  if (/ipad/i.test(ua)) return 'iPad';
+  if (/android/i.test(ua)) {
+    return /mobile/i.test(ua) ? 'Celular Android' : 'Tablet / TV Android';
+  }
+  if (/macintosh|mac os/i.test(ua)) return 'Mac';
+  if (/windows/i.test(ua)) return 'Windows PC';
+  if (/linux/i.test(ua)) return 'Linux';
+  return 'Navegador';
+}
+
+export function getOrCreateDeviceId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    let existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY) || '';
+    if (!existing) {
+      const cookieMatch = document.cookie.match(/(?:^|;\s*)rec_device_id=([^;]+)/);
+      if (cookieMatch?.[1]) {
+        existing = decodeURIComponent(cookieMatch[1]);
+      }
+    }
+    if (!existing) {
+      const rnd =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      existing = `dev-${rnd}`;
+    }
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, existing);
+    try {
+      document.cookie = `rec_device_id=${encodeURIComponent(
+        existing
+      )}; path=/; max-age=31536000; SameSite=Lax`;
+    } catch {
+      // Ignore cookie write issues in restricted frames
+    }
+    return existing;
+  } catch {
+    return 'dev-local-fallback';
+  }
+}
+
+export function readLocalDeviceName(): string {
+  if (typeof window === 'undefined') return 'Meu Dispositivo';
+  try {
+    const saved = localStorage.getItem(DEVICE_NAME_STORAGE_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {
+    // Ignore storage error
+  }
+  return detectDeviceTypeLabel();
+}
+
+export function saveLocalDeviceName(name: string): string {
+  const clean = name.trim() || detectDeviceTypeLabel();
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(DEVICE_NAME_STORAGE_KEY, clean);
+      window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return clean;
+}
+
+export function hasCompletedAccountNamePrompt(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return localStorage.getItem(ACCOUNT_NAME_PROMPT_DONE_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function markAccountNamePromptDone(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(ACCOUNT_NAME_PROMPT_DONE_KEY, '1');
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function readLocalFavorites(): LocalFavoriteEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is LocalFavoriteEntry =>
+        Boolean(item && typeof item === 'object' && typeof item.slug === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function toggleLocalFavorite(params: {
+  slug: string;
+  title?: string;
+  singer?: string;
+  image_url?: string;
+}): { isFavorite: boolean; items: LocalFavoriteEntry[] } {
+  const current = readLocalFavorites();
+  const exists = current.some((f) => f.slug === params.slug);
+  let next: LocalFavoriteEntry[];
+  let isFavorite: boolean;
+
+  if (exists) {
+    next = current.filter((f) => f.slug !== params.slug);
+    isFavorite = false;
+  } else {
+    const entry: LocalFavoriteEntry = {
+      slug: params.slug,
+      title: params.title || params.slug,
+      singer: params.singer || 'Ministério',
+      image_url: params.image_url || '',
+      created_at: new Date().toISOString(),
+    };
+    next = [entry, ...current.filter((f) => f.slug !== params.slug)];
+    isFavorite = true;
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  return { isFavorite, items: next };
+}
+
+export function replaceLocalFavorites(items: LocalFavoriteEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(items));
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function isNearEndCompleted(
+  positionSec: number,
+  durationSec: number
+): boolean {
+  const dur = Math.max(0, Number(durationSec || 0));
+  const pos = Math.max(0, Number(positionSec || 0));
+  if (dur <= 0 || pos <= 0) return false;
+  const thresholdStart =
+    dur > NEAR_END_COMPLETION_THRESHOLD_SEC
+      ? dur - NEAR_END_COMPLETION_THRESHOLD_SEC
+      : dur * 0.85;
+  return pos >= thresholdStart;
+}
+
+export function normalizeListeningPosition(
+  positionSec: number,
+  durationSec: number
+): {
+  positionSec: number;
+  durationSec: number;
+  completed: boolean;
+  percent: number;
+} {
+  const safeDur = Math.max(1, Number(durationSec || 1));
+  const safePos = Math.max(0, Math.min(safeDur, Number(positionSec || 0)));
+  const completed = isNearEndCompleted(safePos, safeDur);
+  const effectivePos = completed ? safeDur : safePos;
+  const percent = completed
+    ? 100
+    : Math.max(0, Math.min(99, Math.round((effectivePos / safeDur) * 100)));
+  return {
+    positionSec: effectivePos,
+    durationSec: safeDur,
+    completed,
+    percent,
+  };
+}
+
+export function formatListeningDuration(totalSec: number): string {
+  const clean = Math.max(0, Math.floor(totalSec));
+  if (clean < 60) return `${clean}s`;
+  const mins = Math.floor(clean / 60);
+  if (mins < 60) return `${mins} min`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}
+
+export function readLocalContinueListening(): ContinueListeningEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CONTINUE_LISTENING_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is ContinueListeningEntry =>
+          Boolean(item && typeof item === 'object' && typeof item.slug === 'string')
+      )
+      .map((item) => {
+        const norm = normalizeListeningPosition(
+          item.positionSec,
+          item.durationSec
+        );
+        return {
+          ...item,
+          positionSec: norm.positionSec,
+          durationSec: norm.durationSec,
+        };
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime()
+      );
+  } catch {
+    return [];
+  }
+}
+
+export function readLocalListenStats(): LocalListenStats {
+  if (typeof window === 'undefined') {
+    return { totalListenSeconds: 0, totalPlays: 0 };
+  }
+  try {
+    const raw = localStorage.getItem(LISTEN_STATS_STORAGE_KEY);
+    if (!raw) return { totalListenSeconds: 0, totalPlays: 0 };
+    const parsed = JSON.parse(raw) as Partial<LocalListenStats>;
+    return {
+      totalListenSeconds: Math.max(0, Number(parsed.totalListenSeconds || 0)),
+      totalPlays: Math.max(0, Number(parsed.totalPlays || 0)),
+    };
+  } catch {
+    return { totalListenSeconds: 0, totalPlays: 0 };
+  }
+}
+
+export function upsertLocalListeningProgress(params: {
+  slug: string;
+  title: string;
+  singer: string;
+  badgeLabel?: string;
+  imageUrl?: string;
+  positionSec: number;
+  durationSec: number;
+  deltaListenSeconds?: number;
+  incrementPlayCount?: boolean;
+}): ContinueListeningEntry {
+  const existingList = readLocalContinueListening();
+  const prev = existingList.find((item) => item.slug === params.slug);
+  const deltaSec = Math.max(0, Math.round(params.deltaListenSeconds || 0));
+  const incPlay = params.incrementPlayCount ? 1 : 0;
+
+  const normalized = normalizeListeningPosition(
+    Number(params.positionSec || 0),
+    Number(params.durationSec || prev?.durationSec || 1)
+  );
+
+  const entry: ContinueListeningEntry = {
+    slug: params.slug,
+    title: params.title,
+    singer: params.singer,
+    badgeLabel: params.badgeLabel || prev?.badgeLabel,
+    imageUrl: params.imageUrl || prev?.imageUrl,
+    positionSec: normalized.positionSec,
+    durationSec: normalized.durationSec,
+    playCount: Math.max(1, (prev?.playCount || 0) + incPlay),
+    listenSeconds: (prev?.listenSeconds || 0) + deltaSec,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const nextList = [
+    entry,
+    ...existingList.filter((item) => item.slug !== params.slug),
+  ].slice(0, 40);
+
+  try {
+    localStorage.setItem(CONTINUE_LISTENING_STORAGE_KEY, JSON.stringify(nextList));
+    if (deltaSec > 0 || incPlay > 0) {
+      const prevStats = readLocalListenStats();
+      localStorage.setItem(
+        LISTEN_STATS_STORAGE_KEY,
+        JSON.stringify({
+          totalListenSeconds: prevStats.totalListenSeconds + deltaSec,
+          totalPlays: prevStats.totalPlays + incPlay,
+        })
+      );
+    }
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage quota errors
+  }
+
+  return entry;
+}
+
+export function replaceLocalContinueListening(entries: ContinueListeningEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const sorted = entries
+      .map((entry) => {
+        const norm = normalizeListeningPosition(
+          entry.positionSec,
+          entry.durationSec
+        );
+        return {
+          ...entry,
+          positionSec: norm.positionSec,
+          durationSec: norm.durationSec,
+        };
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime()
+      );
+    localStorage.setItem(
+      CONTINUE_LISTENING_STORAGE_KEY,
+      JSON.stringify(sorted.slice(0, 40))
+    );
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function subscribeListeningChanges(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('storage', callback);
+  window.addEventListener(LISTENING_CHANGE_EVENT, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(LISTENING_CHANGE_EVENT, callback);
+  };
+}

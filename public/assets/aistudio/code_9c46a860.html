@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+
+<html lang="pt-BR"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/>
+<meta content="mobile_stack" name="shell-type"/>
+<title>Sessão de Louvor - Player</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Barlow+Condensed:wght@500;600;700&amp;family=DM+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "on-surface": "#1A1817",
+            "secondary-container": "#fd6b36",
+            "inverse-primary": "#cbc5c3",
+            "surface": "#FAF7F5",
+            "on-tertiary-container": "#89837d",
+            "tertiary-fixed-dim": "#cdc5be",
+            "on-tertiary": "#ffffff",
+            "secondary-fixed-dim": "#ffb59d",
+            "surface-container-lowest": "#FFFFFF",
+            "on-tertiary-fixed": "#1f1b17",
+            "surface-bright": "#FFFFFF",
+            "surface-container-low": "#F7F2EE",
+            "on-primary-container": "#282523",
+            "secondary-fixed": "#ffdbd0",
+            "surface-tint": "#615e5c",
+            "on-secondary-container": "#832600",
+            "primary": "#000000",
+            "inverse-surface": "#30302f",
+            "tertiary-container": "#1f1b17",
+            "primary-container": "#1d1b1a",
+            "on-primary-fixed-variant": "#494645",
+            "on-primary": "#ffffff",
+            "surface-variant": "#e5e2e0",
+            "surface-container": "#f0edeb",
+            "on-surface-variant": "#4d4541",
+            "tertiary": "#000000",
+            "on-primary-fixed": "#1d1b1a",
+            "primary-fixed-dim": "#cbc5c3",
+            "outline-variant": "#d0c4be",
+            "outline": "#DDD5CF",
+            "on-secondary-fixed-variant": "#832600",
+            "primary-fixed": "#e7e1df",
+            "on-tertiary-fixed-variant": "#4b4641",
+            "secondary": "#C2410C",
+            "error": "#ba1a1a",
+            "inverse-on-surface": "#f3f0ee",
+            "on-secondary": "#ffffff",
+            "error-container": "#ffdad6",
+            "surface-container-highest": "#E4DAD3",
+            "on-error": "#ffffff",
+            "surface-dim": "#dcd9d8",
+            "surface-container-high": "#ECE4DE",
+            "on-secondary-fixed": "#390c00",
+            "on-background": "#1b1c1b",
+            "tertiary-fixed": "#eae1da",
+            "background": "#fcf9f7",
+            "on-error-container": "#93000a"
+          },
+          borderRadius: {
+            "DEFAULT": "1rem",
+            "lg": "1.5rem",
+            "xl": "2rem",
+            "2xl": "2.25rem",
+            "3xl": "2.75rem",
+            "full": "9999px"
+          },
+          spacing: {
+            "gutter": "1rem",
+            "space-xs": "0.25rem",
+            "space-sm": "0.5rem",
+            "space-md": "1rem",
+            "space-lg": "1.5rem",
+            "space-xl": "2rem"
+          },
+          fontFamily: {
+            "label-sm": ["Barlow Condensed", "sans-serif"],
+            "label-md": ["Barlow Condensed", "sans-serif"],
+            "headline-md": ["Anton", "sans-serif"],
+            "display-hero": ["Anton", "sans-serif"],
+            "body-sm": ["DM Sans", "sans-serif"],
+            "body-md": ["DM Sans", "sans-serif"],
+            "title-sm": ["DM Sans", "sans-serif"],
+            "title-md": ["DM Sans", "sans-serif"]
+          },
+          fontSize: {
+            "label-sm": ["12px", { lineHeight: "16px", letterSpacing: "0.1em", fontWeight: "600" }],
+            "label-md": ["14px", { lineHeight: "18px", letterSpacing: "0.08em", fontWeight: "600" }],
+            "body-sm": ["12px", { lineHeight: "16px", fontWeight: "400" }],
+            "body-md": ["14px", { lineHeight: "20px", fontWeight: "400" }],
+            "title-sm": ["16px", { lineHeight: "22px", fontWeight: "600" }],
+            "title-md": ["18px", { lineHeight: "24px", fontWeight: "600" }],
+            "headline-md": ["24px", { lineHeight: "28px", letterSpacing: "0.04em", fontWeight: "400" }],
+            "display-hero": ["34px", { lineHeight: "36px", letterSpacing: "0.02em", fontWeight: "400" }]
+          }
+        }
+      }
+    };
+  </script>
+<style>
+    @layer base {
+      html, body {
+        width: 100vw;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+      .pb-safe {
+        padding-bottom: env(safe-area-inset-bottom, 16px);
+      }
+      .pt-safe {
+        padding-top: env(safe-area-inset-top, 0px);
+      }
+    }
+    ::-webkit-scrollbar {
+      display: none;
+    }
+    .waveform-bar {
+      transition: height 0.25s ease;
+    }
+  </style>
+</head>
+<body class="bg-surface font-body-md text-on-surface flex flex-col min-h-screen antialiased selection:bg-secondary/15 selection:text-secondary">
+<!-- 1. BARRA SUPERIOR MINIMALISTA -->
+<header class="fixed top-0 w-full z-40 pt-safe bg-surface/90 backdrop-blur-md border-b border-outline/30">
+<div class="h-14 px-gutter flex items-center justify-between">
+<button aria-label="Voltar" class="w-10 h-10 -ml-1 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container-low transition-colors" onclick="history.back()">
+<span class="material-symbols-outlined text-[24px]">chevron_left</span>
+</button>
+<div class="flex flex-col items-center">
+<span class="font-label-sm text-[11px] uppercase tracking-widest text-secondary font-bold">GRAVAÇÃO AO VIVO</span>
+<span class="font-title-sm text-[13px] text-on-surface/90 font-medium tracking-tight">REC Music.</span>
+</div>
+<div class="flex items-center gap-1 -mr-1">
+<button aria-label="Compartilhar" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors">
+<span class="material-symbols-outlined text-[20px]">share</span>
+</button>
+<button aria-label="Mais opções" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors">
+<span class="material-symbols-outlined text-[22px]">more_horiz</span>
+</button>
+</div>
+</div>
+</header>
+<!-- CONTEÚDO PRINCIPAL COM SCROLL SUAVE -->
+<main class="flex-1 w-full pt-[72px] pb-[168px] px-gutter flex flex-col gap-6 max-w-md mx-auto">
+<!-- 1. TÍTULO DO MOMENTO & METADADOS -->
+<section class="flex flex-col gap-3 pt-2">
+<!-- Pills de tipo de culto -->
+<div class="flex items-center gap-2 overflow-x-auto no-scrollbar"><span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary text-on-secondary font-label-sm text-[11px] tracking-wider uppercase font-semibold shadow-sm"><span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>Culto de Avivamento</span></div>
+<!-- Título Principal da Medley -->
+<div class="flex flex-col">
+<h1 class="font-display-hero text-[30px] leading-[34px] tracking-wide text-on-surface uppercase">
+          TUDO É PERDA <span class="text-secondary">+</span> É ELE <span class="text-secondary">+</span> PORQUE ELE VIVE
+        </h1>
+<!-- Metadados de Data e Tempo Relativo -->
+<div class="flex items-center gap-1.5 mt-2 text-on-surface-variant font-body-sm text-[13px]">
+<span class="material-symbols-outlined text-[15px] text-secondary">calendar_today</span>
+<span>28 de Outubro de 2024</span>
+<span class="text-outline">•</span>
+<span class="font-medium text-on-surface/80">Gravado há 1 semana</span>
+</div>
+</div>
+</section>
+<!-- 2. BLOCO DAS MÚSICAS CANTADAS (SETLIST COM MINUTAGEM & LETRA EXPANSÍVEL) -->
+<section class="flex flex-col rounded-2xl bg-surface-container-lowest border border-outline/50 shadow-[0_4px_20px_-8px_rgba(27,24,23,0.06)] overflow-hidden"><div class="px-3.5 py-2.5 border-b border-outline/30 bg-surface-container-low/40 flex items-center justify-between"><div class="flex items-center gap-2"><span class="material-symbols-outlined text-secondary text-[16px]">queue_music</span><span class="font-label-md text-[13px] uppercase tracking-wider text-on-surface font-semibold">Ordem do Medley</span></div><span class="font-label-sm text-secondary font-bold tracking-widest text-[11px] uppercase">3 Louvores • 18:35</span></div><article class="p-3 bg-surface-container-low/30 border-b border-outline/30 flex flex-col gap-1.5"><div class="flex items-start justify-between gap-2"><div class="flex items-center gap-2.5 min-w-0"><div class="w-6 h-6 rounded-full bg-secondary text-white flex items-center justify-center flex-shrink-0"><span class="material-symbols-outlined text-[14px] animate-pulse">volume_up</span></div><div class="min-w-0 flex-1"><div class="flex items-center gap-1.5"><h3 class="font-title-sm text-[14px] font-semibold text-on-surface truncate">Tudo é Perda</h3><span class="px-1.5 py-0.2 rounded bg-secondary/10 text-secondary text-[9px] font-label-sm font-bold tracking-wider uppercase">Tocando</span></div><p class="font-body-sm text-[11px] text-on-surface-variant truncate">Ministério Zoe • Rafael Bicudo</p></div></div><span class="font-label-sm text-[11px] font-semibold text-secondary tracking-wider flex-shrink-0">00:00 - 05:42</span></div><div class="pl-8 flex flex-col gap-1.5"><button class="inline-flex items-center gap-1 text-[11px] font-medium text-secondary hover:text-secondary-container transition-colors w-fit" onclick="toggleLyrics('lyrics-1', this)"><span class="material-symbols-outlined text-[14px]">menu_book</span><span class="lyrics-btn-text">Ver letra</span><span class="material-symbols-outlined text-[14px] transition-transform duration-200 lyrics-chevron">keyboard_arrow_down</span></button><div class="hidden rounded-lg bg-surface-container-low p-2.5 border border-outline/30 text-on-surface/90 text-[12px] leading-relaxed italic font-body-sm" id="lyrics-1">"Tudo é perda, comparado ao valor de conhecer a Ti, Jesus.<br/>E o meu coração queima outra vez no Teu Santo Altar..."</div></div></article><article class="p-3 border-b border-outline/20 hover:bg-surface-container-low/20 transition-colors flex flex-col gap-1.5"><div class="flex items-start justify-between gap-2"><div class="flex items-center gap-2.5 min-w-0"><div class="w-6 h-6 rounded-full bg-surface-container flex items-center justify-center flex-shrink-0 text-on-surface-variant font-label-md text-[11px]">02</div><div class="min-w-0 flex-1"><h3 class="font-title-sm text-[14px] font-semibold text-on-surface truncate">É Ele</h3><p class="font-body-sm text-[11px] text-on-surface-variant truncate">Morada • Brunão Morada</p></div></div><span class="font-label-sm text-[11px] text-on-surface-variant tracking-wider flex-shrink-0">05:43 - 11:20</span></div><div class="pl-8 flex flex-col gap-1.5"><button class="inline-flex items-center gap-1 text-[11px] font-medium text-on-surface-variant hover:text-on-surface transition-colors w-fit" onclick="toggleLyrics('lyrics-2', this)"><span class="material-symbols-outlined text-[14px]">menu_book</span><span class="lyrics-btn-text">Ver letra</span><span class="material-symbols-outlined text-[14px] transition-transform duration-200 lyrics-chevron">keyboard_arrow_down</span></button><div class="hidden rounded-lg bg-surface-container-low p-2.5 border border-outline/30 text-on-surface/90 text-[12px] leading-relaxed italic font-body-sm" id="lyrics-2">"É Ele quem acalma o mar, é Ele quem perdoa os meus pecados.<br/>Digno de glória e honra pelos séculos dos séculos..."</div></div></article><article class="p-3 hover:bg-surface-container-low/20 transition-colors flex flex-col gap-1.5"><div class="flex items-start justify-between gap-2"><div class="flex items-center gap-2.5 min-w-0"><div class="w-6 h-6 rounded-full bg-surface-container flex items-center justify-center flex-shrink-0 text-on-surface-variant font-label-md text-[11px]">03</div><div class="min-w-0 flex-1"><h3 class="font-title-sm text-[14px] font-semibold text-on-surface truncate">Porque Ele Vive</h3><p class="font-body-sm text-[11px] text-on-surface-variant truncate">William &amp; Gloria Gaither • Harpa Cristã</p></div></div><span class="font-label-sm text-[11px] text-on-surface-variant tracking-wider flex-shrink-0">11:21 - 18:35</span></div><div class="pl-8 flex flex-col gap-1.5"><button class="inline-flex items-center gap-1 text-[11px] font-medium text-on-surface-variant hover:text-on-surface transition-colors w-fit" onclick="toggleLyrics('lyrics-3', this)"><span class="material-symbols-outlined text-[14px]">menu_book</span><span class="lyrics-btn-text">Ver letra</span><span class="material-symbols-outlined text-[14px] transition-transform duration-200 lyrics-chevron">keyboard_arrow_down</span></button><div class="hidden rounded-lg bg-surface-container-low p-2.5 border border-outline/30 text-on-surface/90 text-[12px] leading-relaxed italic font-body-sm" id="lyrics-3">"Deus enviou Seu Filho amado para morrer no meu lugar.<br/>Na cruz pagou por meus pecados, mas o sepulcro vazio está..."</div></div></article></section>
+<!-- 3. GRID SIMÉTRICO DE 2 QUADRADOS (LADO A LADO) -->
+<section class="grid grid-cols-2 gap-3 w-full">
+<!-- Quadrado 1 (Ministro de Louvor) -->
+<div class="aspect-square relative rounded-2xl overflow-hidden bg-surface-container-low border border-outline/40 shadow-sm flex flex-col justify-end group">
+<img alt="Sarah Oliveira - Ministração de Louvor" class="absolute inset-0 w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBrYtOncJk0pf3XpDtV--FthRVFsbbQSB96hm6uShpCgsRveBq0PVCcvQPgzuwzx_EPqDYPcXDXLw3K6XKEec7LJOiIzr-KfbCX65_tjObbIhsm4XoBlr4KFSLilhVO-MLW4N6W2t3GQy01RTI2Rah0btEIsb7m-QeF4bLyXORRO8YRQN7m_tNgqlUqjW8OPtKaTphwJaa1J-GBsoyXsNt49eYlge77QNHmwmvX5Ig"/>
+<div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent"></div>
+<div class="relative z-10 p-3.5 flex flex-col">
+<span class="font-label-sm text-[10px] tracking-widest uppercase text-secondary-fixed font-bold">MINISTRAÇÃO</span>
+<h4 class="font-title-sm text-[15px] font-semibold text-white leading-tight mt-0.5">Sarah Oliveira</h4>
+<span class="font-body-sm text-[11px] text-white/80 tracking-wide mt-0.5">Voz &amp; Teclado</span>
+</div>
+</div>
+<!-- Quadrado 2 (Categorias de Louvor) -->
+<div class="aspect-square relative rounded-2xl overflow-hidden bg-surface-container-low border border-outline/40 shadow-sm flex flex-col justify-end group"><img alt="Estilo &amp; Raiz - Louvor Contemporâneo" class="absolute inset-0 w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105" src="https://lh3.googleusercontent.com/aida-public/AB6AXuD6swE3RZOZ4hAaUknS-vdPHcaNsnFx2IRdhbSGS_6GY7xIRttQSOmo2aN85tLmXmvBv5SUJbpsjDNb_XW_LkFGrZBHlQbsrGQdipgZsfhbCPT8yCH-l7uZ9sr3JLp_euLnefuI0mh7fWf7RieyBUjj9Qmp9jYZgovymRB9z81faazR_Mx3Majt-8fvgwBtD8BM5FQmlh8vwXD9AOhVbxHOI26O5yc9Yifpsji3uUw"/><div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent"></div><div class="relative z-10 p-3.5 flex flex-col"><span class="font-label-sm text-[10px] tracking-widest uppercase text-secondary-fixed font-bold">ESTILO &amp; RAIZ</span><h4 class="font-title-sm text-[15px] font-semibold text-white leading-tight mt-0.5">Contemporânea</h4><span class="font-body-sm text-[11px] text-white/80 tracking-wide mt-0.5">Adoração Congregacional</span></div></div>
+</section>
+<!-- 4. LINK DA TRANSMISSÃO COM FORMATO YOUTUBE (16:9) -->
+<section class="flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md uppercase tracking-wider text-on-surface">Culto em Vídeo</span>
+<span class="font-body-sm text-[11px] text-on-surface-variant">Disponível no canal oficial</span>
+</div>
+<div class="relative w-full aspect-video rounded-2xl overflow-hidden shadow-sm border border-outline/50 group cursor-pointer">
+<img alt="Culto Completo no YouTube" class="w-full h-full object-cover group-hover:scale-102 transition-transform duration-500 ease-out" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBQMBhQdPwHT3VEXWXKk-aiQs4_riYJr8y_xNxS3zCX5jGZL0mlyZuYxfETt0BADjGjlKjRYA_hEFtadzEW5UNffrUdvcvqf9xfTy_eln_h5Tqm7jSenZr96WCSWUyxJwAH2JdUu-RRI3SnKmprBNg-JnYD9ekit6a_-l9UyotYFKtn_v-KL0E_Dtz2vJ4aKfeOAwr9B1nhRaRknG1zzY16vbCf1AG3EXoHRdZ7Zws"/>
+<!-- Overlay sutil escurecido para legibilidade -->
+<div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/40"></div>
+<!-- Badge YouTube discreto superior esquerdo -->
+<div class="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/10">
+<div class="w-4 h-3 rounded-xs bg-[#FF0000] flex items-center justify-center">
+<span class="w-0 h-0 border-t-[3px] border-t-transparent border-b-[3px] border-b-transparent border-l-[5px] border-l-white ml-0.5"></span>
+</div>
+<span class="font-label-sm text-[10px] font-bold text-white tracking-widest uppercase">TRANSMISSÃO AO VIVO</span>
+</div>
+<!-- Botão Play Central Translúcido -->
+<div class="absolute inset-0 flex items-center justify-center">
+<div class="w-13 h-13 rounded-full bg-white/20 backdrop-blur-md border border-white/40 flex items-center justify-center text-white shadow-lg group-hover:scale-110 active:scale-95 transition-all">
+<span class="material-symbols-outlined text-[30px] ml-0.5" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+</div>
+</div>
+<!-- Rodapé do Card com Atalho para Início do Louvor -->
+<div class="absolute bottom-0 inset-x-0 p-3 bg-gradient-to-t from-black/90 to-transparent flex items-center justify-between">
+<div class="flex items-center gap-1.5 text-white/95">
+<span class="material-symbols-outlined text-secondary text-[16px]">schedule</span>
+<span class="font-body-sm text-[12px] font-medium">Ir direto para o momento do louvor</span>
+</div>
+<span class="font-label-sm text-[11px] font-bold px-2 py-0.5 rounded bg-secondary text-white uppercase tracking-wider">
+            Início em 24:15
+          </span>
+</div>
+</div>
+</section>
+</main>
+<!-- 5. PLAYER FIXO INFERIOR COM PROJEÇÃO DE ONDA SONORA (WAVEFORM DO MP3) -->
+<aside class="fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-outline/50 shadow-[0_-8px_30px_rgba(0,0,0,0.06)] pb-safe">
+<div class="max-w-md mx-auto px-gutter pt-3 pb-2 flex flex-col gap-2.5">
+<!-- Informações da Faixa Atual & Duração -->
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2 min-w-0">
+<span class="w-2 h-2 rounded-full bg-secondary animate-ping"></span>
+<span class="font-title-sm text-[13px] font-semibold text-on-surface truncate">Tudo é Perda</span>
+<span class="text-outline">•</span>
+<span class="font-body-sm text-[12px] text-on-surface-variant font-medium">Ministério Zoe</span>
+</div>
+<div class="flex items-center gap-1 font-label-sm text-[12px] tracking-wider">
+<span class="text-secondary font-bold" id="player-time-current">03:14</span>
+<span class="text-outline">/</span>
+<span class="text-on-surface-variant" id="player-time-total">18:35</span>
+</div>
+</div>
+<!-- Onda Sonora Waveform (MP3 Frequency Projection) -->
+<div class="relative w-full h-8 flex items-center justify-between gap-[2.5px] px-1 cursor-pointer select-none" onclick="simulateSeek(event)">
+<!-- Barras de Waveform com alturas rítmicas: parte ativa (laranja terracota) e restante (cinza claro) -->
+<!-- 0% a 35% reproduzido (terracota #C2410C) -->
+<span class="waveform-bar w-1 rounded-full bg-secondary h-3"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-5"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-4"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-7"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-6"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-8"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-5"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-7"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-6"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-4"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-7"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-8"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-6"></span>
+<span class="waveform-bar w-1 rounded-full bg-secondary h-5"></span>
+<!-- Restante a reproduzir (cinza claro #DDD5CF / translúcido) -->
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-4"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-7"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-6"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-8"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-5"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-7"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-6"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-3"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-5"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-8"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-6"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-4"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-6"></span>
+<span class="waveform-bar w-1 rounded-full bg-outline/80 h-3"></span>
+</div>
+<!-- Controles de Reprodução Minimalistas -->
+<div class="flex items-center justify-between px-3 pt-1"><button aria-label="Dispositivo de Áudio" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant hover:text-secondary transition-colors"><span class="material-symbols-outlined text-[20px]">volume_down</span></button><div class="flex items-center gap-3"><button aria-label="Pausar ou Reproduzir" class="h-10 px-6 rounded-full bg-secondary text-white flex items-center justify-center gap-1.5 shadow-[0_6px_18px_-2px_rgba(194,65,12,0.4)] active:scale-95 transition-all" id="main-play-btn" onclick="togglePlayState()"><span class="material-symbols-outlined text-[22px]" id="main-play-icon" style="font-variation-settings: 'FILL' 1;">pause</span><span class="font-label-sm text-[11px] tracking-wider uppercase font-semibold text-white">Pausar</span></button><button aria-label="Avançar" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container active:scale-95 transition-all" onclick="haptic()"><span class="material-symbols-outlined text-[22px]">skip_next</span></button></div><button aria-label="Marcador Favorito" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant hover:text-secondary transition-colors" onclick="toggleHeart(this)"><span class="material-symbols-outlined text-[20px]">favorite_border</span></button></div>
+<!-- Indicador Home Bar do iPhone -->
+<div class="w-full flex justify-center pt-1 pb-0.5">
+<div class="w-32 h-1 rounded-full bg-on-surface/20"></div>
+</div>
+</div>
+</aside>
+<script>
+    let isPlaying = true;
+
+    function togglePlayState() {
+      isPlaying = !isPlaying;
+      const icon = document.getElementById('main-play-icon');
+      const btn = document.getElementById('main-play-btn');
+      
+      if (isPlaying) {
+        icon.innerText = 'pause';
+        btn.classList.add('shadow-[0_6px_18px_-2px_rgba(194,65,12,0.4)]');
+      } else {
+        icon.innerText = 'play_arrow';
+        btn.classList.remove('shadow-[0_6px_18px_-2px_rgba(194,65,12,0.4)]');
+      }
+      haptic();
+    }
+
+    function toggleLyrics(id, trigger) {
+      const box = document.getElementById(id);
+      const chevron = trigger.querySelector('.lyrics-chevron');
+      const textSpan = trigger.querySelector('.lyrics-btn-text');
+      
+      if (box.classList.contains('hidden')) {
+        box.classList.remove('hidden');
+        if (chevron) chevron.classList.add('rotate-180');
+        if (textSpan && textSpan.innerText.includes('Ver')) {
+          textSpan.innerText = textSpan.innerText.replace('Ver', 'Ocultar');
+        }
+      } else {
+        box.classList.add('hidden');
+        if (chevron) chevron.classList.remove('rotate-180');
+        if (textSpan && textSpan.innerText.includes('Ocultar')) {
+          textSpan.innerText = textSpan.innerText.replace('Ocultar', 'Ver');
+        }
+      }
+      haptic();
+    }
+
+    function toggleHeart(btn) {
+      const icon = btn.querySelector('.material-symbols-outlined');
+      if (icon.innerText === 'favorite_border') {
+        icon.innerText = 'favorite';
+        icon.style.fontVariationSettings = "'FILL' 1";
+        btn.classList.add('text-secondary');
+      } else {
+        icon.innerText = 'favorite_border';
+        icon.style.fontVariationSettings = "'FILL' 0";
+        btn.classList.remove('text-secondary');
+      }
+      haptic();
+    }
+
+    function simulateSeek(e) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const clickRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const bars = e.currentTarget.querySelectorAll('.waveform-bar');
+      const activeCount = Math.floor(bars.length * clickRatio);
+      
+      bars.forEach((bar, idx) => {
+        if (idx <= activeCount) {
+          bar.className = 'waveform-bar w-1 rounded-full bg-secondary ' + bar.className.split(' ').filter(c => c.startsWith('h-')).join(' ');
+        } else {
+          bar.className = 'waveform-bar w-1 rounded-full bg-outline/80 ' + bar.className.split(' ').filter(c => c.startsWith('h-')).join(' ');
+        }
+      });
+
+      const totalSec = 18 * 60 + 35; // 18:35
+      const currentSec = Math.floor(totalSec * clickRatio);
+      const m = Math.floor(currentSec / 60).toString().padStart(2, '0');
+      const s = (currentSec % 60).toString().padStart(2, '0');
+      document.getElementById('player-time-current').innerText = `${m}:${s}`;
+      haptic();
+    }
+
+    function haptic() {
+      if (window.navigator && window.navigator.vibrate) {
+        window.navigator.vibrate(12);
+      }
+    }
+  </script>
+</body></html>

@@ -1,0 +1,8 @@
+{
+  "name": "versão celular REC Music - Sessão de Louvor",
+  "description": "Player mobile de adoração ao vivo com setlist sincronizado, letras expansíveis e onda sonora interativa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
