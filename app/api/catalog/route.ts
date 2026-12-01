@@ -25,6 +25,7 @@ export async function GET() {
       href: entry.href || `/p/${entry.slug}`,
       title: entry.titleParts.join(' + '),
       singer: entry.ministry?.name || 'Ministração',
+      imageUrl: entry.ministry?.imageUrl || '',
       recordedDate: entry.recordedDate || '',
       recordedIsoDate: entry.recordedIsoDate || '',
       sortTs: getSessionSortTimestamp(entry),

@@ -22,6 +22,13 @@ import {
   FastForward,
   SkipForward,
   Disc3,
+  Star,
+  ListPlus,
+  Church,
+  MapPin,
+  Instagram,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -38,8 +45,10 @@ import {
   createFreshShuffleQueue,
   ensureShuffleQueueForCurrent,
   getQueueStepTarget,
+  insertNextInQueue,
   moveQueueItem,
   removeQueueItem,
+  setQueueOrderPreserveCurrent,
 } from '@/lib/shuffle-queue';
 import {
   isNearEndCompleted,
@@ -56,6 +65,12 @@ import {
   readPresentationFullscreenPref,
   writePresentationFullscreenPref,
 } from '@/lib/fullscreen-pref';
+import {
+  CHURCH_INSTAGRAM_URL,
+  ChurchLogoBadge,
+  WorshipTitleParts,
+  WorshipTitleText,
+} from './WorshipUIHelpers';
 
 function subscribeShuffleQueue(callback: () => void) {
   window.addEventListener('storage', callback);
@@ -73,17 +88,21 @@ export interface PlaySessionOptions {
   fromMiniPlayer?: boolean;
 }
 
+interface GlobalPlayerTimeContextValue {
+  currentTime: number;
+  duration: number;
+}
+
 interface GlobalPlayerContextValue {
   activeSession: WorshipSession | null;
   isPlaying: boolean;
   audioStreamingReady: boolean;
-  currentTime: number;
-  duration: number;
   volume: number;
   isLooping: boolean;
   currentTrackIndex: number;
   currentTrack: MedleyTrack | null;
   isFavorite: boolean;
+  isSlugFavorite: (slug: string) => boolean;
   catalogItems: CatalogNavItem[];
   queueState: ShuffleQueueState | null;
   orderedQueueItems: CatalogNavItem[];
@@ -91,8 +110,10 @@ interface GlobalPlayerContextValue {
   nextStep: { target: CatalogNavItem | null; nextCursor: number; wrappedToStart: boolean };
   playerScrolledDown: boolean;
   setPlayerScrolledDown: (scrolled: boolean) => void;
+  primeSessionCache: (sessions: WorshipSession[]) => void;
   playSession: (session: WorshipSession, opts?: PlaySessionOptions) => void;
   syncRouteSession: (session: WorshipSession, opts?: PlaySessionOptions) => void;
+  playNextInQueue: (session: WorshipSession) => void;
   togglePlay: (source?: 'player' | 'mini') => void;
   pausePlayback: () => void;
   seek: (timeSec: number) => void;
@@ -113,11 +134,18 @@ interface GlobalPlayerContextValue {
   toggleFavorite: (targetSession?: WorshipSession) => Promise<void>;
   reshuffleQueue: () => void;
   moveQueue: (slug: string, direction: -1 | 1) => void;
+  reorderQueueSlugs: (orderedSlugs: string[]) => void;
   removeQueue: (slug: string) => void;
+  openWorshipContextMenu: (session: WorshipSession) => void;
+  openChurchModal: () => void;
   showToast: (msg: string) => void;
 }
 
 const GlobalPlayerContext = createContext<GlobalPlayerContextValue | null>(null);
+const GlobalPlayerTimeContext = createContext<GlobalPlayerTimeContextValue>({
+  currentTime: 0,
+  duration: 0,
+});
 
 export function useGlobalPlayer(): GlobalPlayerContextValue {
   const ctx = useContext(GlobalPlayerContext);
@@ -125,6 +153,10 @@ export function useGlobalPlayer(): GlobalPlayerContextValue {
     throw new Error('useGlobalPlayer must be used within GlobalPlayerProvider');
   }
   return ctx;
+}
+
+export function useGlobalPlayerTime(): GlobalPlayerTimeContextValue {
+  return useContext(GlobalPlayerTimeContext);
 }
 
 export function GlobalPlayerProvider({ children }: { children: React.ReactNode }) {
@@ -143,6 +175,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const [catalogItems, setCatalogItems] = useState<CatalogNavItem[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [playerScrolledDown, setPlayerScrolledDown] = useState(false);
+  const [contextMenuSession, setContextMenuSession] = useState<WorshipSession | null>(
+    null
+  );
+  const [churchModalOpen, setChurchModalOpen] = useState(false);
 
   const { deviceId, favorites, refresh: refreshAccount } = useSupabaseAccount({
     deferSyncMs: 700,
@@ -230,10 +266,28 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   const activeSlug = activeSession?.slug || '';
 
-  const isFavorite = useMemo(
-    () => Boolean(activeSlug && favorites.some((f) => f.slug === activeSlug)),
-    [activeSlug, favorites]
+  const favoriteSlugSet = useMemo(
+    () => new Set(favorites.map((f) => f.slug)),
+    [favorites]
   );
+
+  const isFavorite = useMemo(
+    () => Boolean(activeSlug && favoriteSlugSet.has(activeSlug)),
+    [activeSlug, favoriteSlugSet]
+  );
+
+  const isSlugFavorite = useCallback(
+    (slug: string) => Boolean(slug && favoriteSlugSet.has(slug)),
+    [favoriteSlugSet]
+  );
+
+  const primeSessionCache = useCallback((sessions: WorshipSession[]) => {
+    for (const s of sessions) {
+      if (s?.slug) {
+        sessionCacheRef.current.set(s.slug, s);
+      }
+    }
+  }, []);
 
   const flushListeningProgress = useCallback(
     (forceCloud: boolean, explicitPos?: number, sessionOverride?: WorshipSession) => {
@@ -532,8 +586,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     setPinnedWhilePaused(false);
   }, []);
 
+  // Derive active track index from a coarse-grained check so GlobalPlayerContext
+  // does NOT invalidate 4x/sec unless the active medley track actually changes.
   const currentTrackIndex = useMemo(() => {
-    if (!activeSession || activeSession.tracks.length === 0) return 0;
+    if (!activeSession || activeSession.tracks.length <= 1) return 0;
     const idx = activeSession.tracks.findIndex(
       (track, index) =>
         currentTime >= track.startSec &&
@@ -827,6 +883,38 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     [catalogItems, queueState]
   );
 
+  const reorderQueueSlugs = useCallback(
+    (orderedSlugs: string[]) => {
+      if (catalogItems.length === 0 || orderedSlugs.length === 0) return;
+      setQueueOrderPreserveCurrent(
+        orderedSlugs,
+        catalogItems,
+        activeSlugRef.current || orderedSlugs[0]
+      );
+    },
+    [catalogItems]
+  );
+
+  const playNextInQueue = useCallback(
+    (session: WorshipSession) => {
+      sessionCacheRef.current.set(session.slug, session);
+      const curSlug = activeSlugRef.current;
+      if (!curSlug) {
+        playSession(session, { autoplay: true, freshQueue: true });
+        return;
+      }
+      if (curSlug === session.slug) {
+        showToast('Este louvor já está tocando agora');
+        return;
+      }
+      if (catalogItems.length > 0) {
+        insertNextInQueue(queueState, catalogItems, session.slug, curSlug);
+      }
+      showToast('Adicionado para tocar em seguida');
+    },
+    [catalogItems, playSession, queueState, showToast]
+  );
+
   const removeQueue = useCallback(
     (slug: string) => {
       if (catalogItems.length === 0) return;
@@ -843,6 +931,27 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     },
     [catalogItems, orderedQueueItems.length, queueState, showToast]
   );
+
+  const openWorshipContextMenu = useCallback((session: WorshipSession) => {
+    sessionCacheRef.current.set(session.slug, session);
+    setContextMenuSession(session);
+  }, []);
+
+  const openChurchModal = useCallback(() => {
+    setChurchModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!contextMenuSession && !churchModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setContextMenuSession(null);
+        setChurchModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [churchModalOpen, contextMenuSession]);
 
   // MediaSession integration for iOS / Android lock screen & media keys
   useEffect(() => {
@@ -889,13 +998,14 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const isTabRoute =
     pathname === '/' ||
     pathname === '/busca' ||
+    Boolean(pathname?.startsWith('/cantor')) ||
     pathname === '/radio' ||
     pathname === '/conta' ||
     pathname === '/posts';
 
   // Mini-player visibility:
   // - Only appears after a song is playing (or was explicitly paused directly on the mini-player so user can resume)
-  // - On /p/[slug], appears only when scrolled past main controls (matching screenshot 3)
+  // - On /p/[slug], appears only when scrolled past main controls
   const miniPlayerActive = Boolean(
     activeSession && currentTrack && (isPlaying || pinnedWhilePaused)
   );
@@ -904,18 +1014,22 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     miniPlayerActive &&
     (isTabRoute || (isPlayerRoute && playerScrolledDown));
 
+  const timeContextValue = useMemo<GlobalPlayerTimeContextValue>(
+    () => ({ currentTime, duration }),
+    [currentTime, duration]
+  );
+
   const contextValue = useMemo<GlobalPlayerContextValue>(
     () => ({
       activeSession,
       isPlaying,
       audioStreamingReady,
-      currentTime,
-      duration,
       volume,
       isLooping,
       currentTrackIndex,
       currentTrack,
       isFavorite,
+      isSlugFavorite,
       catalogItems,
       queueState,
       orderedQueueItems,
@@ -923,8 +1037,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       nextStep,
       playerScrolledDown,
       setPlayerScrolledDown,
+      primeSessionCache,
       playSession,
       syncRouteSession,
+      playNextInQueue,
       togglePlay,
       pausePlayback,
       seek,
@@ -939,33 +1055,40 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       toggleFavorite,
       reshuffleQueue,
       moveQueue,
+      reorderQueueSlugs,
       removeQueue,
+      openWorshipContextMenu,
+      openChurchModal,
       showToast,
     }),
     [
       activeSession,
       audioStreamingReady,
       catalogItems,
-      currentTime,
       currentTrack,
       currentTrackIndex,
-      duration,
       isFavorite,
       isLooping,
       isPlaying,
+      isSlugFavorite,
       jumpToQueueItem,
       moveQueue,
       navigateWorship,
       nextStep,
       nextTrack,
+      openChurchModal,
+      openWorshipContextMenu,
       orderedQueueItems,
       pausePlayback,
+      playNextInQueue,
       playSession,
       playerScrolledDown,
       prevStep,
       prevTrack,
+      primeSessionCache,
       queueState,
       removeQueue,
+      reorderQueueSlugs,
       reshuffleQueue,
       seek,
       selectTrack,
@@ -981,7 +1104,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   );
 
   const activeNavTab: 'principal' | 'busca' | 'radio' | 'conta' =
-    pathname === '/busca'
+    pathname === '/busca' || pathname?.startsWith('/cantor')
       ? 'busca'
       : pathname === '/radio'
         ? 'radio'
@@ -991,6 +1114,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   return (
     <GlobalPlayerContext.Provider value={contextValue}>
+      <GlobalPlayerTimeContext.Provider value={timeContextValue}>
       {/* Global persistent <audio> element that NEVER unmounts across navigation */}
       <audio
         ref={audioRef}
@@ -1220,7 +1344,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
                     <div className="min-w-0 flex-1">
                       <p className="font-sans text-[14px] font-semibold tracking-tight leading-tight truncate">
-                        {currentTrack.title}
+                        <WorshipTitleText title={currentTrack.title} />
                       </p>
                       <p
                         className={`font-sans text-[12px] leading-tight truncate mt-0.5 ${
@@ -1287,7 +1411,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
             {isTabRoute && (
               <nav
                 aria-label="Navegação principal"
-                className="pointer-events-auto relative grid grid-cols-4 items-center gap-1 p-1.5 rounded-full overflow-hidden bg-[#F3EFEA]/75 dark:bg-[#1C1917]/78 backdrop-blur-2xl backdrop-saturate-150 border border-white/75 dark:border-white/15 shadow-[0_14px_38px_-10px_rgba(26,24,23,0.25),inset_0_1px_1px_rgba(255,255,255,0.85)] dark:shadow-[0_18px_42px_-10px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.12)]"
+                className="pointer-events-auto relative grid grid-cols-4 items-center gap-1 p-1.5 rounded-full overflow-hidden bg-[#F3EFEA]/80 dark:bg-[#1C1917]/82 backdrop-blur-xl backdrop-saturate-150 border border-white/75 dark:border-white/15 shadow-[0_14px_38px_-10px_rgba(26,24,23,0.25),inset_0_1px_1px_rgba(255,255,255,0.85)] dark:shadow-[0_18px_42px_-10px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.12)]"
               >
                 {/* Specular liquid-glass inner sheen */}
                 <div
@@ -1348,6 +1472,202 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
           </div>
         </div>
       )}
+
+      {/* Long-Press Context Menu Overlay (Favoritar / Tocar em seguida) */}
+      <AnimatePresence>
+        {contextMenuSession && (
+          <motion.div
+            key="worship-longpress-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Opções do louvor"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setContextMenuSession(null)}
+            className="fixed inset-0 z-[130] bg-black/55 backdrop-blur-md flex items-center justify-center p-5"
+          >
+            <motion.div
+              initial={{ scale: 0.92, opacity: 0, y: 8 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0, y: 8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[336px] flex flex-col gap-3"
+            >
+              {/* Card superior com capa, título com '+' laranja, cantor e duração */}
+              <div className="rounded-[24px] bg-[#F3EFEA]/92 dark:bg-[#221E1C]/94 backdrop-blur-xl border border-white/60 dark:border-white/15 p-3.5 shadow-2xl flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#191614] shrink-0">
+                  {contextMenuSession.ministry?.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={contextMenuSession.ministry.imageUrl}
+                      alt={contextMenuSession.ministry.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-top"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <Disc3 className="w-5 h-5 text-[#E85D24]" />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-sans text-[13.5px] font-bold uppercase text-[#1A1817] dark:text-[#F5F1ED] truncate leading-tight">
+                    <WorshipTitleParts parts={contextMenuSession.titleParts} />
+                  </p>
+                  <p className="font-sans text-[12px] text-[#5C5550] dark:text-[#A69D95] truncate mt-0.5 tabular-nums">
+                    {contextMenuSession.ministry?.name} ·{' '}
+                    {formatTime(contextMenuSession.defaultDurationSec)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Card inferior com opções: Favoritar & Tocar em seguida */}
+              <div className="rounded-[24px] bg-[#F3EFEA]/94 dark:bg-[#221E1C]/95 backdrop-blur-xl border border-white/60 dark:border-white/15 shadow-2xl overflow-hidden divide-y divide-black/10 dark:divide-white/10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextMenuSession;
+                    setContextMenuSession(null);
+                    void toggleFavorite(target);
+                  }}
+                  className="w-full min-h-[54px] px-5 flex items-center justify-between gap-3 text-left text-[15px] font-medium text-[#1A1817] dark:text-[#F5F1ED] hover:bg-black/5 dark:hover:bg-white/10 active:bg-black/10 transition-colors cursor-pointer"
+                >
+                  <span>
+                    {isSlugFavorite(contextMenuSession.slug)
+                      ? 'Remover dos favoritos'
+                      : 'Favoritar'}
+                  </span>
+                  <Star
+                    className={`w-5 h-5 ${
+                      isSlugFavorite(contextMenuSession.slug)
+                        ? 'fill-[#D94E18] text-[#D94E18]'
+                        : 'text-[#1A1817]/75 dark:text-[#F5F1ED]/80'
+                    }`}
+                    strokeWidth={1.9}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextMenuSession;
+                    setContextMenuSession(null);
+                    playNextInQueue(target);
+                  }}
+                  className="w-full min-h-[54px] px-5 flex items-center justify-between gap-3 text-left text-[15px] font-medium text-[#1A1817] dark:text-[#F5F1ED] hover:bg-black/5 dark:hover:bg-white/10 active:bg-black/10 transition-colors cursor-pointer"
+                >
+                  <span>Tocar em seguida</span>
+                  <ListPlus className="w-5 h-5 text-[#D94E18]" strokeWidth={2.1} />
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Global Church Info Modal (opened from top header Logo or REC MUSIC on any page) */}
+      <AnimatePresence>
+        {churchModalOpen && (
+          <motion.div
+            key="global-church-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="global-church-modal-title"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setChurchModalOpen(false)}
+            className="fixed inset-0 z-[130] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ y: 36, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 36, opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md bg-white dark:bg-[#191614] rounded-t-3xl sm:rounded-3xl border border-outline/60 dark:border-[#2C2622] p-5 pb-safe shadow-2xl"
+            >
+              <div className="w-10 h-1 rounded-full bg-outline dark:bg-[#3A332E] mx-auto mb-4 sm:hidden" />
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <ChurchLogoBadge sizeClass="w-12 h-12" />
+                  <div>
+                    <span className="font-condensed text-[11px] uppercase tracking-widest text-secondary dark:text-[#E85D24] font-bold">
+                      MINISTÉRIO DE LOUVOR
+                    </span>
+                    <h2
+                      id="global-church-modal-title"
+                      className="font-sans text-[18px] font-bold text-on-surface dark:text-[#F5F1ED] leading-tight mt-0.5"
+                    >
+                      Igreja Reviver Em Cristo
+                    </h2>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setChurchModalOpen(false)}
+                  aria-label="Fechar"
+                  className="w-10 h-10 -mr-1 -mt-1 rounded-full flex items-center justify-center text-on-surface-variant dark:text-[#A69D95] hover:bg-surface-container-low dark:hover:bg-[#221D1A] cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-col gap-3 text-[13.5px] text-on-surface-variant dark:text-[#A69D95] leading-relaxed">
+                <p>
+                  A{' '}
+                  <strong className="text-on-surface dark:text-[#F5F1ED]">
+                    Igreja Reviver Em Cristo
+                  </strong>{' '}
+                  é uma comunidade cristã dedicada à adoração genuína, ao ensino da Palavra e ao avivamento, presente em várias unidades.
+                </p>
+                <p>
+                  O{' '}
+                  <strong className="text-on-surface dark:text-[#F5F1ED]">
+                    REC Music
+                  </strong>{' '}
+                  reúne os momentos de louvor capturados ao vivo em nossos cultos para que toda a igreja possa reviver cada canção, acompanhar as letras e continuar adorando ao longo da semana.
+                </p>
+
+                <div className="flex items-center gap-2 text-[12px] font-medium text-on-surface dark:text-[#F5F1ED] bg-surface-container-low dark:bg-[#221D1A] rounded-xl px-3.5 py-2.5 border border-outline/40 dark:border-[#2C2622]">
+                  <MapPin className="w-4 h-4 text-secondary dark:text-[#E85D24] shrink-0" />
+                  <span>
+                    Várias unidades — procure a igreja mais próxima de você pelo nosso Instagram
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-5 flex items-center gap-2.5">
+                <a
+                  href={CHURCH_INSTAGRAM_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 h-11 rounded-full bg-secondary dark:bg-[#D94E18] text-white font-condensed text-[12px] tracking-wider uppercase font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all"
+                >
+                  <Instagram className="w-4 h-4" />
+                  <span>Instagram @recalagoas</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => setChurchModalOpen(false)}
+                  className="h-11 px-4 rounded-full bg-surface-container-low dark:bg-[#221D1A] text-on-surface dark:text-[#F5F1ED] border border-outline/60 dark:border-[#2C2622] font-condensed text-[12px] tracking-wider uppercase font-semibold cursor-pointer hover:bg-surface-container transition-colors"
+                >
+                  Fechar
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      </GlobalPlayerTimeContext.Provider>
     </GlobalPlayerContext.Provider>
   );
 }

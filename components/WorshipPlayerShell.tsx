@@ -41,11 +41,10 @@ import {
   Sun,
   Moon,
   Shuffle,
-  ArrowUp,
-  ArrowDown,
+  GripVertical,
   Trash2,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, Reorder, useDragControls } from 'motion/react';
 import {
   WORSHIP_SESSION,
   WorshipSession,
@@ -57,7 +56,9 @@ import {
   formatBrandName,
   computeRelativeDateLabel,
   formatRhythmBadgeLabel,
+  getMinistrySlug,
 } from '@/lib/worship-data';
+import { CatalogNavItem } from '@/lib/shuffle-queue';
 import {
   getFullscreenElement,
   exitAppFullscreen,
@@ -65,7 +66,8 @@ import {
   readPresentationFullscreenPref,
   writePresentationFullscreenPref,
 } from '@/lib/fullscreen-pref';
-import { useGlobalPlayer } from './GlobalPlayerProvider';
+import { useGlobalPlayer, useGlobalPlayerTime } from './GlobalPlayerProvider';
+import { WorshipTitleText } from './WorshipUIHelpers';
 import AppleLyricsModal from './AppleLyricsModal';
 
 const PresentationModeOverlay = dynamic(
@@ -93,6 +95,121 @@ function subscribeDesktopTablet(callback: () => void) {
   return () => mq.removeEventListener('change', callback);
 }
 
+function QueueReorderRow({
+  item,
+  index,
+  isCurrent,
+  totalCount,
+  onSelect,
+  onRemove,
+  onDragCommit,
+}: {
+  item: CatalogNavItem;
+  index: number;
+  isCurrent: boolean;
+  totalCount: number;
+  onSelect: () => void;
+  onRemove: () => void;
+  onDragCommit: () => void;
+}) {
+  const dragControls = useDragControls();
+
+  return (
+    <Reorder.Item
+      value={item}
+      dragListener={false}
+      dragControls={dragControls}
+      onDragEnd={onDragCommit}
+      whileDrag={{ scale: 1.02, zIndex: 20 }}
+      className={`w-full px-2.5 py-2 rounded-2xl border backdrop-blur-md flex items-center justify-between gap-2.5 transition-colors select-none ${
+        isCurrent
+          ? 'bg-[#D94E18]/25 border-[#E85D24]/70 shadow-sm'
+          : 'bg-white/[0.08] border-white/12 hover:bg-white/[0.13]'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex-1 min-w-0 text-left flex items-center gap-2.5 cursor-pointer py-0.5"
+      >
+        <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-[#181B1E] border border-white/10 shrink-0">
+          {item.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={item.imageUrl}
+              alt={item.singer}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover object-top"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#2B201B] to-[#16181A]">
+              <Disc3 className="w-4 h-4 text-[#E85D24]" />
+            </div>
+          )}
+          <span
+            className={`absolute bottom-0.5 right-0.5 px-1 rounded text-[9px] font-condensed font-bold tabular-nums leading-tight ${
+              isCurrent
+                ? 'bg-[#D94E18] text-white'
+                : 'bg-black/70 text-white/85'
+            }`}
+          >
+            {String(index + 1).padStart(2, '0')}
+          </span>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="font-sans text-[13px] font-bold uppercase text-white truncate">
+            <WorshipTitleText title={item.title} />
+          </div>
+          <div className="font-sans text-[11px] text-white/65 truncate flex items-center gap-1.5 mt-0.5">
+            <span className="truncate">{item.singer}</span>
+            <span className="font-condensed text-[10px] uppercase tracking-wider font-semibold text-white/80 shrink-0">
+              ·{' '}
+              {formatRhythmBadgeLabel({
+                start: item.rhythmStart,
+                end: item.rhythmEnd,
+              })}
+            </span>
+            {isCurrent && (
+              <span className="font-condensed text-[10px] uppercase tracking-wider font-bold text-[#FF8A5B] shrink-0">
+                · Tocando agora
+              </span>
+            )}
+          </div>
+        </div>
+      </button>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={isCurrent || totalCount <= 1}
+          aria-label={`Remover ${item.title} da fila`}
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-white/65 hover:bg-red-500/20 hover:text-red-400 disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`Segure e arraste para reordenar ${item.title}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dragControls.start(e);
+          }}
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 touch-none cursor-grab active:cursor-grabbing"
+        >
+          <GripVertical className="w-4 h-4" />
+        </div>
+      </div>
+    </Reorder.Item>
+  );
+}
+
 interface WorshipPlayerShellProps {
   session?: WorshipSession;
   previewMode?: boolean;
@@ -108,6 +225,8 @@ export default function WorshipPlayerShell({
 }: WorshipPlayerShellProps) {
   const router = useRouter();
   const globalPlayer = useGlobalPlayer();
+  const { currentTime: globalCurrentTime, duration: globalDuration } =
+    useGlobalPlayerTime();
 
   // Preview-mode local audio & state (used strictly inside /criar studio preview)
   const previewAudioRef = useRef<HTMLAudioElement>(null);
@@ -122,6 +241,20 @@ export default function WorshipPlayerShell({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const controlsSentinelRef = useRef<HTMLDivElement>(null);
+  const pageContainerRef = useRef<HTMLDivElement>(null);
+  const heroSwipeRef = useRef<HTMLElement>(null);
+  const touchGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    axis: 'none' | 'vertical' | 'horizontal';
+    lastDx: number;
+    lastDy: number;
+    canDismissDown: boolean;
+  } | null>(null);
+
+  const [draggingQueue, setDraggingQueue] = useState<CatalogNavItem[] | null>(null);
+  const draggingQueueRef = useRef<CatalogNavItem[] | null>(null);
 
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [lyricsTrackIdx, setLyricsTrackIdx] = useState(0);
@@ -134,6 +267,12 @@ export default function WorshipPlayerShell({
 
   const [manualPresentation, setManualPresentation] = useState<boolean | null>(null);
   const [presentationDelayElapsed, setPresentationDelayElapsed] = useState(false);
+
+  useEffect(() => {
+    if (!previewMode) {
+      globalPlayer.primeSessionCache([session]);
+    }
+  }, [globalPlayer, previewMode, session]);
 
   // Sync live route session into the global persistent audio engine
   useEffect(() => {
@@ -363,13 +502,13 @@ export default function WorshipPlayerShell({
   const currentTime = previewMode
     ? previewTime
     : isThisSessionActive
-      ? globalPlayer.currentTime
+      ? globalCurrentTime
       : 0;
 
   const duration = previewMode
     ? previewDuration
-    : isThisSessionActive && globalPlayer.duration > 0
-      ? globalPlayer.duration
+    : isThisSessionActive && globalDuration > 0
+      ? globalDuration
       : session.defaultDurationSec;
 
   const volume = previewMode ? previewVolume : globalPlayer.volume;
@@ -685,13 +824,139 @@ export default function WorshipPlayerShell({
   };
 
   const orderedQueueItems = globalPlayer.orderedQueueItems;
-  const catalogItems = globalPlayer.catalogItems;
+  const displayedQueueItems = draggingQueue ?? orderedQueueItems;
+  const singerHref = `/cantor/${getMinistrySlug(session.ministry?.name)}`;
+
+  const handleCloseModal = useCallback(() => {
+    setDraggingQueue(null);
+    draggingQueueRef.current = null;
+    setActiveModal('none');
+  }, []);
+
+  const handleOpenMinistryPage = useCallback(() => {
+    if (previewMode) {
+      setActiveModal('ministry');
+    } else {
+      router.push(singerHref);
+    }
+  }, [previewMode, router, singerHref]);
+
+  const handleTouchStartGesture = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (
+        previewMode ||
+        activeModal !== 'none' ||
+        lyricsOpen ||
+        presentationOpen ||
+        moreMenuOpen ||
+        e.touches.length !== 1
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="slider"], input, textarea, [data-no-gesture]')) {
+        return;
+      }
+      const touch = e.touches[0];
+      touchGestureRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: Date.now(),
+        axis: 'none',
+        lastDx: 0,
+        lastDy: 0,
+        canDismissDown: typeof window !== 'undefined' && window.scrollY <= 4,
+      };
+    },
+    [activeModal, lyricsOpen, moreMenuOpen, presentationOpen, previewMode]
+  );
+
+  const handleTouchMoveGesture = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    const g = touchGestureRef.current;
+    if (!g || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - g.startX;
+    const dy = touch.clientY - g.startY;
+    g.lastDx = dx;
+    g.lastDy = dy;
+
+    if (g.axis === 'none') {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        g.axis = 'horizontal';
+      } else if (dy > 0 && g.canDismissDown) {
+        g.axis = 'vertical';
+      } else {
+        touchGestureRef.current = null;
+        return;
+      }
+    }
+
+    if (g.axis === 'vertical' && dy > 0 && pageContainerRef.current) {
+      const clampedY = Math.min(280, dy * 0.78);
+      const scale = Math.max(0.94, 1 - clampedY / 3600);
+      pageContainerRef.current.style.transition = 'none';
+      pageContainerRef.current.style.transform = `translate3d(0, ${clampedY}px, 0) scale(${scale})`;
+    } else if (g.axis === 'horizontal' && heroSwipeRef.current) {
+      const clampedX = Math.max(-72, Math.min(72, dx * 0.28));
+      heroSwipeRef.current.style.transition = 'none';
+      heroSwipeRef.current.style.transform = `translate3d(${clampedX}px, 0, 0)`;
+    }
+  }, []);
+
+  const handleTouchEndGesture = useCallback(() => {
+    const g = touchGestureRef.current;
+    touchGestureRef.current = null;
+    if (!g) return;
+
+    const elapsed = Math.max(1, Date.now() - g.startTime);
+
+    if (g.axis === 'vertical' && pageContainerRef.current) {
+      const el = pageContainerRef.current;
+      const velocityY = g.lastDy / elapsed;
+      if (g.lastDy > 110 || (g.lastDy > 56 && velocityY > 0.55)) {
+        el.style.transition =
+          'transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease-out';
+        el.style.transform = 'translate3d(0, 88vh, 0) scale(0.95)';
+        el.style.opacity = '0';
+        setTimeout(() => {
+          router.push('/');
+        }, 160);
+      } else {
+        el.style.transition = 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)';
+        el.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      }
+      return;
+    }
+
+    if (g.axis === 'horizontal' && heroSwipeRef.current) {
+      const heroEl = heroSwipeRef.current;
+      heroEl.style.transition = 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)';
+      heroEl.style.transform = 'translate3d(0, 0, 0)';
+      const velocityX = Math.abs(g.lastDx) / elapsed;
+      if (Math.abs(g.lastDx) > 64 || (Math.abs(g.lastDx) > 36 && velocityX > 0.45)) {
+        handleNavigateWorship(g.lastDx < 0 ? 1 : -1);
+      }
+    }
+  }, [handleNavigateWorship, router]);
+
+  const titlePartsDisplay =
+    session.titleParts.length > 0 ? session.titleParts : [currentTrack.title];
+  const activeTitleIdx = Math.max(
+    0,
+    Math.min(titlePartsDisplay.length - 1, currentTrackIndex)
+  );
 
   return (
     <div
+      ref={pageContainerRef}
+      onTouchStart={handleTouchStartGesture}
+      onTouchMove={handleTouchMoveGesture}
+      onTouchEnd={handleTouchEndGesture}
+      onTouchCancel={handleTouchEndGesture}
       className={`${
         previewMode ? 'min-h-full relative' : 'min-h-screen relative'
-      } flex flex-col bg-[#1F262A] text-white overflow-x-hidden`}
+      } flex flex-col bg-[#1F262A] text-white overflow-x-hidden will-change-transform`}
     >
       {/* Isolated preview audio element (only in /criar studio preview) */}
       {previewMode && (
@@ -724,7 +989,7 @@ export default function WorshipPlayerShell({
             src={coverUrl}
             alt=""
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center scale-150 blur-[82px] saturate-[1.35] brightness-[0.44] transform-gpu"
+            className="w-full h-full object-cover object-center scale-125 blur-[42px] saturate-[1.35] brightness-[0.44] transform-gpu"
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#2B201B] via-[#1E252A] to-[#121517]" />
@@ -738,8 +1003,8 @@ export default function WorshipPlayerShell({
         className={`relative z-10 w-full ${
           previewMode
             ? 'max-w-md mx-auto px-5 pt-4 pb-10'
-            : 'max-w-[440px] lg:max-w-5xl mx-auto px-5 sm:px-6 pt-safe pt-3 pb-28'
-        } flex flex-col gap-6`}
+            : 'max-w-[440px] lg:max-w-5xl mx-auto px-5 sm:px-6 pt-safe pt-2.5 pb-28'
+        } flex flex-col gap-4 sm:gap-5`}
       >
         {/* TOPO: [Início] + Barra Central Apple + [TV Desktop] */}
         <header className="relative flex items-center justify-between h-11">
@@ -787,16 +1052,17 @@ export default function WorshipPlayerShell({
         >
           {/* COLUNA PRINCIPAL DO PLAYER (CAPA + TÍTULO + CONTROLES) */}
           <section
+            ref={heroSwipeRef}
             className={`${
               previewMode ? '' : 'lg:col-span-5 lg:sticky lg:top-8'
-            } flex flex-col gap-5`}
+            } flex flex-col gap-4 will-change-transform`}
           >
-            {/* CAPA PRINCIPAL QUADRADA */}
+            {/* CAPA PRINCIPAL QUADRADA (~15% MENOR PARA CABER MAIS NO PLAYER) */}
             <div className="w-full flex justify-center">
               <motion.div
                 animate={{ scale: isPlaying ? 1 : 0.97 }}
                 transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                className="relative aspect-square w-full max-w-[360px] lg:max-w-none rounded-[22px] overflow-hidden bg-[#181B1E] shadow-[0_26px_65px_-14px_rgba(0,0,0,0.65)] ring-1 ring-white/10"
+                className="relative aspect-square w-full max-w-[298px] sm:max-w-[308px] lg:max-w-[340px] rounded-[22px] overflow-hidden bg-[#181B1E] shadow-[0_26px_65px_-14px_rgba(0,0,0,0.65)] ring-1 ring-white/10"
               >
                 {coverUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -814,8 +1080,8 @@ export default function WorshipPlayerShell({
               </motion.div>
             </div>
 
-            {/* TÍTULO CLICÁVEL (COM SUBLINHADO LARANJA) + CANTOR + BOTÕES ★ / ••• */}
-            <div className="flex items-start justify-between gap-3 pt-1">
+            {/* TÍTULO COMPLETO DO LOUVOR COM SOMA LARANJA + DESTAQUE DA FAIXA ATUAL + CANTOR */}
+            <div className="flex items-start justify-between gap-3 pt-0.5">
               <div className="min-w-0 flex-1">
                 <button
                   type="button"
@@ -823,14 +1089,30 @@ export default function WorshipPlayerShell({
                   title="Toque para pular música"
                   className="text-left group cursor-pointer active:opacity-75 transition-opacity max-w-full"
                 >
-                  <h1 className="font-sans text-[21px] sm:text-[23px] font-bold tracking-tight uppercase text-white leading-tight inline border-b-[2.5px] border-[#D94E18] pb-0.5 [box-decoration-break:clone]">
-                    {currentTrack.title}
+                  <h1 className="font-sans text-[19px] sm:text-[21px] font-bold tracking-tight uppercase leading-[1.42]">
+                    {titlePartsDisplay.map((part, idx) => {
+                      const isCurrentPart = idx === activeTitleIdx;
+                      return (
+                        <span key={`${idx}-${part}`}>
+                          {idx > 0 && <span className="text-[#E85D24]"> + </span>}
+                          <span
+                            className={
+                              isCurrentPart
+                                ? 'text-white underline decoration-[#D94E18] decoration-[2.5px] underline-offset-[7px] [box-decoration-break:clone]'
+                                : 'text-white/55'
+                            }
+                          >
+                            {part}
+                          </span>
+                        </span>
+                      );
+                    })}
                   </h1>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setActiveModal('ministry')}
+                  onClick={handleOpenMinistryPage}
                   className="mt-2 flex items-center gap-1 text-[15px] font-medium text-white/75 hover:text-white transition-colors cursor-pointer max-w-full"
                 >
                   <span className="truncate">{session.ministry.name}</span>
@@ -1240,10 +1522,10 @@ export default function WorshipPlayerShell({
 
             {/* 2 QUADRADOS: MINISTRAÇÃO & ESTILO & RAIZ */}
             <div className="grid grid-cols-2 gap-3.5">
-              {/* Card 1: Ministração */}
+              {/* Card 1: Ministração -> abre página automática do cantor */}
               <button
                 type="button"
-                onClick={() => setActiveModal('ministry')}
+                onClick={handleOpenMinistryPage}
                 className="aspect-square relative rounded-2xl overflow-hidden bg-[#181B1E] border border-white/10 shadow-lg flex flex-col justify-end text-left group cursor-pointer"
               >
                 {coverUrl ? (
@@ -1252,6 +1534,8 @@ export default function WorshipPlayerShell({
                     src={coverUrl}
                     alt={session.ministry.name}
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     className="absolute inset-0 w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
                   />
                 ) : (
@@ -1285,6 +1569,8 @@ export default function WorshipPlayerShell({
                     src={styleCoverUrl}
                     alt={session.styleCategory.name}
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                 ) : (
@@ -1338,6 +1624,8 @@ export default function WorshipPlayerShell({
                         src={videoThumbUrl}
                         alt={session.videoBroadcast.title}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
                       />
                     ) : (
@@ -1436,8 +1724,8 @@ export default function WorshipPlayerShell({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            onClick={() => setActiveModal('none')}
-            className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={handleCloseModal}
+            className="fixed inset-0 z-[110] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <motion.div
               initial={{ y: 40, opacity: 0 }}
@@ -1445,165 +1733,142 @@ export default function WorshipPlayerShell({
               exit={{ y: 40, opacity: 0 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full sm:max-w-md bg-[#1D2124]/95 backdrop-blur-2xl text-white rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 pb-safe shadow-2xl"
+              className={`relative overflow-hidden w-full ${
+                activeModal === 'queue' ? 'sm:max-w-lg' : 'sm:max-w-md'
+              } bg-[#1A2024]/95 text-white rounded-t-3xl sm:rounded-3xl border border-white/15 p-5 pb-safe shadow-2xl`}
             >
-              <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-4 sm:hidden" />
+              {/* Adaptive frosted backdrop inside Queue / Info Sheet */}
+              {activeModal === 'queue' && coverUrl && (
+                <div
+                  className="absolute inset-0 pointer-events-none overflow-hidden z-0"
+                  aria-hidden="true"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={coverUrl}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-center scale-125 blur-[36px] saturate-[1.35] brightness-[0.38] transform-gpu"
+                  />
+                  <div className="absolute inset-0 bg-[#151A1E]/55" />
+                </div>
+              )}
 
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="font-condensed text-[11px] uppercase tracking-widest text-[#FF8A5B] font-bold">
-                    {activeModal === 'video' && 'TRANSMISSÃO OFICIAL'}
-                    {activeModal === 'ministry' && session.ministry.kicker}
-                    {activeModal === 'style' && session.styleCategory.kicker}
-                    {activeModal === 'session' && 'FICHA DA GRAVAÇÃO'}
-                    {activeModal === 'queue' && 'FILA DE REPRODUÇÃO'}
-                  </span>
-                  <h2 className="font-sans text-[18px] font-bold text-white mt-0.5">
-                    {activeModal === 'video' && session.videoBroadcast.title}
-                    {activeModal === 'ministry' && session.ministry.name}
-                    {activeModal === 'style' && session.styleCategory.name}
-                    {activeModal === 'session' &&
-                      `${formatBrandName(session.headerBrand)} • Sessão ao Vivo`}
-                    {activeModal === 'queue' &&
-                      `Fila de Reprodução (${orderedQueueItems.length})`}
-                  </h2>
+              <div className="relative z-10">
+                <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-4 sm:hidden" />
+
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="font-condensed text-[11px] uppercase tracking-widest text-[#FF8A5B] font-bold">
+                      {activeModal === 'video' && 'TRANSMISSÃO OFICIAL'}
+                      {activeModal === 'ministry' && session.ministry.kicker}
+                      {activeModal === 'style' && session.styleCategory.kicker}
+                      {activeModal === 'session' && 'FICHA DA GRAVAÇÃO'}
+                      {activeModal === 'queue' && 'FILA DE REPRODUÇÃO'}
+                    </span>
+                    <h2 className="font-sans text-[18px] font-bold text-white mt-0.5">
+                      {activeModal === 'video' && session.videoBroadcast.title}
+                      {activeModal === 'ministry' && session.ministry.name}
+                      {activeModal === 'style' && session.styleCategory.name}
+                      {activeModal === 'session' &&
+                        `${formatBrandName(session.headerBrand)} • Sessão ao Vivo`}
+                      {activeModal === 'queue' &&
+                        `A Seguir (${displayedQueueItems.length})`}
+                    </h2>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCloseModal}
+                    aria-label="Fechar"
+                    className="w-10 h-10 -mr-1 -mt-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center text-white/85 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('none')}
-                  aria-label="Fechar"
-                  className="w-10 h-10 -mr-1 -mt-1 rounded-full flex items-center justify-center text-white/70 hover:bg-white/10 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+                {activeModal === 'queue' ? (
+                  <>
+                    <p className="mt-2 text-[12.5px] text-white/70 leading-relaxed">
+                      Segure e arraste no ícone lateral para reordenar, ou toque para ouvir agora.
+                    </p>
 
-              {activeModal === 'queue' ? (
-                <>
-                  <p className="mt-2 text-[12.5px] text-white/70 leading-relaxed">
-                    Use as setas para reordenar, remova itens ou toque para pular direto ao louvor.
-                  </p>
+                    <div className="mt-3 max-h-[55vh] overflow-y-auto no-scrollbar pr-0.5">
+                      {displayedQueueItems.length > 0 ? (
+                        <Reorder.Group
+                          axis="y"
+                          values={displayedQueueItems}
+                          onReorder={(nextOrder) => {
+                            draggingQueueRef.current = nextOrder;
+                            setDraggingQueue(nextOrder);
+                          }}
+                          className="flex flex-col gap-2"
+                        >
+                          {displayedQueueItems.map((item, idx) => {
+                            const isCurrent = item.slug === session.slug;
+                            return (
+                              <QueueReorderRow
+                                key={item.slug}
+                                item={item}
+                                index={idx}
+                                isCurrent={isCurrent}
+                                totalCount={displayedQueueItems.length}
+                                onSelect={() => {
+                                  handleCloseModal();
+                                  if (!isCurrent && !previewMode) {
+                                    globalPlayer.jumpToQueueItem(item, {
+                                      navigateToPage: true,
+                                      keepPresentation: presentationOpen,
+                                    });
+                                  }
+                                }}
+                                onRemove={() => globalPlayer.removeQueue(item.slug)}
+                                onDragCommit={() => {
+                                  const finalList = draggingQueueRef.current;
+                                  if (finalList && finalList.length > 0) {
+                                    globalPlayer.reorderQueueSlugs(
+                                      finalList.map((i) => i.slug)
+                                    );
+                                  }
+                                  draggingQueueRef.current = null;
+                                  setDraggingQueue(null);
+                                }}
+                              />
+                            );
+                          })}
+                        </Reorder.Group>
+                      ) : (
+                        <div className="py-6 text-center text-[13px] text-white/70 flex flex-col items-center gap-2">
+                          <ListMusic className="w-5 h-5 text-[#FF8A5B]" />
+                          <span>Carregando louvores do catálogo...</span>
+                        </div>
+                      )}
+                    </div>
 
-                  <div className="mt-3 max-h-[52vh] overflow-y-auto no-scrollbar flex flex-col gap-1.5 pr-0.5">
-                    {orderedQueueItems.length > 0 ? (
-                      orderedQueueItems.map((item, idx) => {
-                        const isCurrent = item.slug === session.slug;
-                        return (
-                          <div
-                            key={item.slug}
-                            className={`w-full px-2.5 py-2 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
-                              isCurrent
-                                ? 'bg-[#D94E18]/20 border-[#E85D24]/60'
-                                : 'bg-white/[0.06] border-white/10 hover:bg-white/[0.1]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveModal('none');
-                                if (!isCurrent && !previewMode) {
-                                  globalPlayer.jumpToQueueItem(item, {
-                                    navigateToPage: true,
-                                    keepPresentation: presentationOpen,
-                                  });
-                                }
-                              }}
-                              className="flex-1 min-w-0 text-left flex items-center gap-2.5 cursor-pointer py-0.5"
-                            >
-                              <span
-                                className={`font-condensed text-[11px] font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0 tabular-nums ${
-                                  isCurrent
-                                    ? 'bg-[#D94E18] text-white'
-                                    : 'bg-white/10 text-white/75'
-                                }`}
-                              >
-                                {String(idx + 1).padStart(2, '0')}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="font-sans text-[13px] font-semibold text-white truncate">
-                                  {item.title}
-                                </div>
-                                <div className="font-sans text-[11px] text-white/65 truncate flex items-center gap-1.5">
-                                  <span className="truncate">{item.singer}</span>
-                                  <span className="font-condensed text-[10px] uppercase tracking-wider font-semibold text-white/80 shrink-0">
-                                    · {formatRhythmBadgeLabel({
-                                      start: item.rhythmStart,
-                                      end: item.rhythmEnd,
-                                    })}
-                                  </span>
-                                  {isCurrent && (
-                                    <span className="font-condensed text-[10px] uppercase tracking-wider font-bold text-[#FF8A5B] shrink-0">
-                                      · Tocando agora
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </button>
+                    <div className="mt-4 flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          draggingQueueRef.current = null;
+                          setDraggingQueue(null);
+                          globalPlayer.reshuffleQueue();
+                        }}
+                        className="flex-1 h-11 rounded-full bg-[#D94E18] hover:bg-[#E85D24] text-white font-condensed text-[12px] tracking-wider uppercase font-semibold flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer"
+                      >
+                        <Shuffle className="w-4 h-4" />
+                        <span>Embaralhar nova ordem</span>
+                      </button>
 
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => globalPlayer.moveQueue(item.slug, -1)}
-                                disabled={idx === 0 || catalogItems.length === 0}
-                                aria-label={`Subir ${item.title} na fila`}
-                                className="w-8 h-8 rounded-lg flex items-center justify-center text-white/70 hover:bg-white/10 hover:text-[#FF8A5B] disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
-                              >
-                                <ArrowUp className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => globalPlayer.moveQueue(item.slug, 1)}
-                                disabled={
-                                  idx === orderedQueueItems.length - 1 ||
-                                  catalogItems.length === 0
-                                }
-                                aria-label={`Descer ${item.title} na fila`}
-                                className="w-8 h-8 rounded-lg flex items-center justify-center text-white/70 hover:bg-white/10 hover:text-[#FF8A5B] disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
-                              >
-                                <ArrowDown className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => globalPlayer.removeQueue(item.slug)}
-                                disabled={isCurrent || orderedQueueItems.length <= 1}
-                                aria-label={`Remover ${item.title} da fila`}
-                                className="w-8 h-8 rounded-lg flex items-center justify-center text-white/70 hover:bg-red-500/20 hover:text-red-400 disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="py-6 text-center text-[13px] text-white/70 flex flex-col items-center gap-2">
-                        <ListMusic className="w-5 h-5 text-[#FF8A5B]" />
-                        <span>Carregando louvores do catálogo...</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => globalPlayer.reshuffleQueue()}
-                      className="flex-1 h-11 rounded-full bg-[#D94E18] hover:bg-[#E85D24] text-white font-condensed text-[12px] tracking-wider uppercase font-semibold flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer"
-                    >
-                      <Shuffle className="w-4 h-4" />
-                      <span>Embaralhar nova ordem</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setActiveModal('none')}
-                      className="h-11 px-4 rounded-full bg-white/10 hover:bg-white/15 text-white border border-white/15 font-condensed text-[12px] tracking-wider uppercase font-semibold transition-colors cursor-pointer"
-                    >
-                      Fechar
-                    </button>
-                  </div>
-                </>
-              ) : (
+                      <button
+                        type="button"
+                        onClick={handleCloseModal}
+                        className="h-11 px-4 rounded-full bg-white/10 hover:bg-white/15 text-white border border-white/15 font-condensed text-[12px] tracking-wider uppercase font-semibold transition-colors cursor-pointer"
+                      >
+                        Fechar
+                      </button>
+                    </div>
+                  </>
+                ) : (
                 <>
                   <div className="mt-3 text-[14px] text-white/80 leading-relaxed">
                     {activeModal === 'video' && <p>{session.videoBroadcast.notes}</p>}
@@ -1672,6 +1937,7 @@ export default function WorshipPlayerShell({
                   </div>
                 </>
               )}
+              </div>
             </motion.div>
           </motion.div>
         )}

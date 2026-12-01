@@ -521,3 +521,8 @@ export function slugify(input: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
 }
+
+export function getMinistrySlug(name?: string): string {
+  return slugify((name || 'ministro').trim()) || 'ministro';
+}
+

@@ -10,18 +10,11 @@ import {
 import Link from 'next/link';
 import {
   Play,
-  Sun,
-  Moon,
   ChevronLeft,
   ChevronRight,
   Clock,
   Disc3,
   Sparkles,
-  Church,
-  Instagram,
-  X,
-  MapPin,
-  ExternalLink,
   Plus,
   Check,
 } from 'lucide-react';
@@ -46,12 +39,26 @@ import {
   normalizeListeningPosition,
 } from '@/lib/listening-store';
 import { useGlobalPlayer } from './GlobalPlayerProvider';
-
-const CHURCH_LOGO_URL = 'https://i.ibb.co/bg5B2TgZ/logo.png';
-const CHURCH_INSTAGRAM_URL = 'https://www.instagram.com/recalagoas/';
+import {
+  AppTopHeader,
+  WorshipTitleParts,
+  WorshipTitleText,
+  useLongPressWorship,
+} from './WorshipUIHelpers';
 
 const LEGACY_HOME_THEME_KEY = 'rec-music-home-theme-v2';
 const emptySubscribe = () => () => {};
+
+function shuffleStrings(arr: string[]): string[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
 
 function subscribeHomeTheme(callback: () => void) {
   window.addEventListener('storage', callback);
@@ -62,44 +69,12 @@ function subscribeHomeTheme(callback: () => void) {
   };
 }
 
-interface ChurchLogoBadgeProps {
-  sizeClass?: string;
-}
-
-function ChurchLogoBadge({ sizeClass = 'w-10 h-10' }: ChurchLogoBadgeProps) {
-  const [imgError, setImgError] = useState(false);
-
-  if (imgError) {
-    return (
-      <div
-        className={`${sizeClass} rounded-full bg-secondary/10 border border-outline/50 dark:border-[#2C2622] flex items-center justify-center shrink-0`}
-      >
-        <Church className="w-5 h-5 text-secondary dark:text-[#E85D24]" />
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className={`${sizeClass} rounded-full bg-white ring-1 ring-outline/60 dark:ring-white/20 p-0.5 flex items-center justify-center shrink-0 shadow-sm overflow-hidden`}
-    >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={CHURCH_LOGO_URL}
-        alt="Logo oficial da Igreja Reviver Em Cristo"
-        referrerPolicy="no-referrer"
-        onError={() => setImgError(true)}
-        className="w-full h-full object-cover rounded-full"
-      />
-    </div>
-  );
-}
-
 interface SingerCoverImageProps {
   src?: string;
   alt: string;
   singerName: string;
   className?: string;
+  priority?: boolean;
   onAspectDetected?: (orientation: 'portrait' | 'square' | 'landscape') => void;
 }
 
@@ -108,6 +83,7 @@ function SingerCoverImage({
   alt,
   singerName,
   className = 'w-full h-full object-cover',
+  priority = false,
   onAspectDetected,
 }: SingerCoverImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -138,6 +114,8 @@ function SingerCoverImage({
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
+      loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
       onLoad={(e) => {
         if (!onAspectDetected) return;
         const { naturalWidth, naturalHeight } = e.currentTarget;
@@ -171,11 +149,9 @@ function withAutoplayHref(href?: string, slug?: string): string {
 
 function SpinningHalfVinyl({ singerName }: { singerName: string }) {
   return (
-    <motion.div
+    <div
       aria-hidden="true"
-      animate={{ rotate: 360 }}
-      transition={{ repeat: Infinity, duration: 14, ease: 'linear' }}
-      className="pointer-events-none select-none w-[290px] h-[290px] xl:w-[328px] xl:h-[328px] rounded-full shadow-[0_24px_65px_-12px_rgba(0,0,0,0.92)] flex items-center justify-center will-change-transform"
+      className="animate-rec-vinyl pointer-events-none select-none w-[290px] h-[290px] xl:w-[328px] xl:h-[328px] rounded-full shadow-[0_24px_65px_-12px_rgba(0,0,0,0.92)] flex items-center justify-center"
       style={{
         background:
           'conic-gradient(from 40deg, #161412 0deg, #2B2521 50deg, #100E0D 110deg, #27211E 180deg, #12100F 250deg, #2E2723 310deg, #161412 360deg)',
@@ -200,7 +176,7 @@ function SpinningHalfVinyl({ singerName }: { singerName: string }) {
           </div>
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -212,6 +188,10 @@ interface HeroSpotlightProps {
   onToggleFavorite: (session: WorshipSession, currentlyFav: boolean) => void;
   onRequireAuth: () => void;
   onPlaySession: (session: WorshipSession) => void;
+  onLongPressTrigger: (session: WorshipSession) => void;
+  isDark: boolean;
+  onToggleTheme: () => void;
+  onOpenChurchModal: () => void;
 }
 
 function HeroSpotlight({
@@ -222,6 +202,10 @@ function HeroSpotlight({
   onToggleFavorite,
   onRequireAuth,
   onPlaySession,
+  onLongPressTrigger,
+  isDark,
+  onToggleTheme,
+  onOpenChurchModal,
 }: HeroSpotlightProps) {
   const [heroIndex, setHeroIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -238,6 +222,11 @@ function HeroSpotlight({
   const activeIdx = sessions.length > 0 ? heroIndex % sessions.length : 0;
   const session = sessions[activeIdx];
   const isSavedFav = Boolean(session && isUserSignedIn && favoriteSlugs.has(session.slug));
+
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    session,
+    onLongPressTrigger
+  );
 
   const toggleHeroFav = useCallback(() => {
     if (!session) return;
@@ -267,43 +256,54 @@ function HeroSpotlight({
       onMouseLeave={() => setIsPaused(false)}
       className="relative w-full overflow-hidden bg-[#0F0D0C] border-b border-outline/40 dark:border-[#2A2420]"
     >
+      {/* Menu superior apenas no topo da Hero (não fixo durante a rolagem) */}
+      <div className="absolute top-0 inset-x-0 z-30">
+        <AppTopHeader
+          variant="overlay"
+          isDark={isDark}
+          onToggleTheme={onToggleTheme}
+          onOpenChurchModal={onOpenChurchModal}
+        />
+      </div>
+
       {/* MOBILE HERO (< lg): Estilo cartaz vertical full-bleed limpo e centralizado */}
       <div className="lg:hidden relative min-h-[540px] h-[72svh] max-h-[670px] w-full flex flex-col justify-end overflow-hidden bg-[#0F0D0C]">
         <AnimatePresence mode="wait">
           <motion.div
             key={`mob-bg-${session.id}`}
-            initial={{ opacity: 0.25, scale: 1.04 }}
+            initial={{ opacity: 0.25, scale: 1.03 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0.2 }}
-            transition={{ duration: 0.75, ease: 'easeOut' }}
+            transition={{ duration: 0.65, ease: 'easeOut' }}
             className="absolute inset-0"
           >
             <SingerCoverImage
               src={session.ministry.imageUrl}
               alt={session.ministry.name}
               singerName={session.ministry.name}
+              priority
               className="w-full h-full object-cover object-top"
             />
           </motion.div>
         </AnimatePresence>
 
         {/* Gradientes verticais suaves para leitura nítida sem poluir */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-[#0B0A09]" />
-        <div className="absolute inset-x-0 bottom-0 h-[66%] bg-gradient-to-t from-[#0B0A09] via-[#0B0A09]/85 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-[#0B0A09]" />
+        <div className="absolute inset-x-0 bottom-0 h-[64%] bg-gradient-to-t from-[#0B0A09] via-[#0B0A09]/85 to-transparent" />
 
-        {/* Conteúdo Mobile Centralizado */}
-        <div className="relative z-10 w-full px-5 pb-5 pt-24 flex flex-col items-center text-center gap-2.5">
+        {/* Conteúdo Mobile Centralizado com margens laterais confortáveis */}
+        <div className="relative z-10 w-full px-7 pb-5 pt-24 flex flex-col items-center text-center gap-2.5">
           <AnimatePresence mode="wait">
             <motion.div
               key={`mob-copy-${session.id}`}
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.4 }}
-              className="w-full max-w-sm flex flex-col items-center gap-2"
+              transition={{ duration: 0.35 }}
+              className="w-full max-w-[330px] sm:max-w-sm flex flex-col items-center gap-2"
             >
-              <h1 className="font-display text-[32px] sm:text-[38px] leading-[1.02] tracking-wide uppercase text-white [text-wrap:balance] drop-shadow-md">
-                {title}
+              <h1 className="font-display text-[25px] sm:text-[31px] leading-[1.06] tracking-wide uppercase text-white [text-wrap:balance] drop-shadow-md">
+                <WorshipTitleParts parts={session.titleParts} />
               </h1>
 
               <div className="flex flex-wrap items-center justify-center gap-1.5 text-[12px] text-white/90 font-sans">
@@ -333,8 +333,12 @@ function HeroSpotlight({
               <div className="w-full flex items-center justify-center gap-3 mt-1.5">
                 <Link
                   href={href}
-                  onClick={() => onPlaySession(session)}
-                  className="flex-1 max-w-[244px] h-12 rounded-full bg-white hover:bg-white/95 text-[#1A1817] font-sans text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.65)] active:scale-[0.98] transition-all whitespace-nowrap"
+                  {...longPressBind}
+                  onClick={(e) => {
+                    if (consumeTriggeredClick(e)) return;
+                    onPlaySession(session);
+                  }}
+                  className="flex-1 max-w-[244px] h-12 rounded-full bg-white hover:bg-white/95 text-[#1A1817] font-sans text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.65)] active:scale-[0.98] transition-all whitespace-nowrap select-none"
                 >
                   <Play className="w-4 h-4 fill-[#1A1817] text-[#1A1817]" />
                   <span>Ouvir Agora</span>
@@ -396,7 +400,7 @@ function HeroSpotlight({
       </div>
 
       {/* DESKTOP HERO (lg:+): Dinâmico a cada 15s com metade do disco de vinil girando atrás da foto */}
-      <div className="hidden lg:flex relative min-h-[470px] items-center">
+      <div className="hidden lg:flex relative min-h-[470px] items-center pt-10">
         <AnimatePresence mode="wait">
           <motion.div
             key={`desk-bg-${session.id}`}
@@ -410,8 +414,9 @@ function HeroSpotlight({
               src={session.ministry.imageUrl}
               alt={session.ministry.name}
               singerName={session.ministry.name}
+              priority
               onAspectDetected={setOrientation}
-              className="w-full h-full object-cover object-center scale-125 blur-3xl opacity-45 saturate-125"
+              className="w-full h-full object-cover object-center scale-125 blur-2xl opacity-45 saturate-125"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#0F0D0C] via-[#0F0D0C]/65 to-[#0F0D0C]/45" />
             <div className="absolute inset-0 bg-gradient-to-r from-[#0F0D0C] via-[#0F0D0C]/80 to-[#0F0D0C]/25" />
@@ -435,13 +440,8 @@ function HeroSpotlight({
                     {session.badgeLabel} · Em Destaque ({activeIdx + 1}/{sessions.length})
                   </span>
 
-                  <h1 className="font-display text-[48px] xl:text-[54px] leading-[1.03] tracking-wide uppercase text-white [text-wrap:balance]">
-                    {session.titleParts.map((part, idx) => (
-                      <span key={idx}>
-                        {idx > 0 && <span className="text-[#E85D24]"> + </span>}
-                        {part}
-                      </span>
-                    ))}
+                  <h1 className="font-display text-[42px] xl:text-[48px] leading-[1.05] tracking-wide uppercase text-white [text-wrap:balance]">
+                    <WorshipTitleParts parts={session.titleParts} />
                   </h1>
 
                   <div className="flex flex-wrap items-center gap-2 text-[14px] text-white/85 font-sans">
@@ -467,8 +467,12 @@ function HeroSpotlight({
                   <div className="pt-2 flex flex-wrap items-center gap-3.5">
                     <Link
                       href={href}
-                      onClick={() => onPlaySession(session)}
-                      className="h-12 px-6 rounded-full bg-[#D94E18] hover:bg-[#E85D24] text-white font-condensed text-[13px] uppercase tracking-wider font-bold inline-flex items-center gap-2 shadow-[0_10px_28px_-4px_rgba(217,78,24,0.5)] active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+                      {...longPressBind}
+                      onClick={(e) => {
+                        if (consumeTriggeredClick(e)) return;
+                        onPlaySession(session);
+                      }}
+                      className="h-12 px-6 rounded-full bg-[#D94E18] hover:bg-[#E85D24] text-white font-condensed text-[13px] uppercase tracking-wider font-bold inline-flex items-center gap-2 shadow-[0_10px_28px_-4px_rgba(217,78,24,0.5)] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 select-none"
                     >
                       <Play className="w-4 h-4 fill-white" />
                       <span>Ouvir Agora</span>
@@ -548,14 +552,19 @@ function HeroSpotlight({
                   {/* Capa do Cantor em primeiro plano */}
                   <Link
                     href={href}
-                    onClick={() => onPlaySession(session)}
+                    {...longPressBind}
+                    onClick={(e) => {
+                      if (consumeTriggeredClick(e)) return;
+                      onPlaySession(session);
+                    }}
                     aria-label={`Ouvir ${title}`}
-                    className={`group relative z-10 ${desktopFrameClass} rounded-3xl overflow-hidden bg-[#191614] ring-1 ring-white/20 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.95)] transition-all duration-500`}
+                    className={`group relative z-10 ${desktopFrameClass} rounded-3xl overflow-hidden bg-[#191614] ring-1 ring-white/20 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.95)] transition-all duration-500 select-none`}
                   >
                     <SingerCoverImage
                       src={session.ministry.imageUrl}
                       alt={`${session.ministry.name} — ${title}`}
                       singerName={session.ministry.name}
+                      priority
                       className="w-full h-full object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent" />
@@ -591,6 +600,7 @@ type WorshipCardProps = {
   relativeLabel: string;
   aspectClass?: string;
   onPlaySession?: (session: WorshipSession) => void;
+  onLongPressTrigger: (session: WorshipSession) => void;
 };
 
 function WorshipCoverCard({
@@ -598,15 +608,24 @@ function WorshipCoverCard({
   relativeLabel,
   aspectClass = 'aspect-[4/5]',
   onPlaySession,
+  onLongPressTrigger,
 }: WorshipCardProps) {
   const href = withAutoplayHref(session.href, session.slug);
   const title = session.titleParts.join(' + ');
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    session,
+    onLongPressTrigger
+  );
 
   return (
     <Link
       href={href}
-      onClick={() => onPlaySession?.(session)}
-      className="group relative flex flex-col shrink-0 w-[168px] sm:w-[196px] md:w-[216px] snap-start focus:outline-none"
+      {...longPressBind}
+      onClick={(e) => {
+        if (consumeTriggeredClick(e)) return;
+        onPlaySession?.(session);
+      }}
+      className="group relative flex flex-col shrink-0 w-[168px] sm:w-[196px] md:w-[216px] snap-start focus:outline-none select-none"
     >
       <div
         className={`relative w-full ${aspectClass} rounded-2xl overflow-hidden bg-[#191614] border border-outline/40 dark:border-[#2C2622] shadow-sm transition-transform duration-300 ease-out group-hover:-translate-y-1`}
@@ -628,7 +647,7 @@ function WorshipCoverCard({
             {session.ministry.name}
           </span>
           <h3 className="font-display text-[17px] leading-[20px] tracking-wide uppercase text-white line-clamp-2">
-            {title}
+            <WorshipTitleParts parts={session.titleParts} />
           </h3>
           <div className="flex items-center gap-1.5 text-[11px] text-white/75 font-sans mt-0.5 truncate">
             <span className="truncate">{relativeLabel || session.recordedDate}</span>
@@ -643,6 +662,156 @@ function WorshipCoverCard({
   );
 }
 
+function ContinueListeningCard({
+  item,
+  matchedSession,
+  onPlayFromCard,
+  onLongPressTrigger,
+}: {
+  item: {
+    slug: string;
+    title: string;
+    singer: string;
+    imageUrl?: string;
+    positionSec: number;
+    durationSec: number;
+  };
+  matchedSession?: WorshipSession;
+  onPlayFromCard: (session: WorshipSession, startSec?: number) => void;
+  onLongPressTrigger: (session: WorshipSession) => void;
+}) {
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    matchedSession,
+    onLongPressTrigger
+  );
+  const norm = normalizeListeningPosition(item.positionSec, item.durationSec);
+  const pct = norm.completed ? 100 : Math.max(4, norm.percent);
+  const resumeHref = norm.completed
+    ? `/p/${item.slug}?autoplay=1&queue=fresh`
+    : `/p/${item.slug}?t=${Math.floor(norm.positionSec)}&autoplay=1&queue=fresh`;
+
+  return (
+    <Link
+      href={resumeHref}
+      {...longPressBind}
+      onClick={(e) => {
+        if (consumeTriggeredClick(e)) return;
+        if (matchedSession) {
+          onPlayFromCard(
+            matchedSession,
+            norm.completed ? 0 : Math.floor(norm.positionSec)
+          );
+        }
+      }}
+      className="group rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-3 flex items-center gap-3.5 hover:border-secondary dark:hover:border-[#E85D24] shadow-xs transition-all select-none"
+    >
+      <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-[#191614] shrink-0">
+        <SingerCoverImage
+          src={item.imageUrl}
+          alt={item.title}
+          singerName={item.singer}
+          className="w-full h-full object-cover"
+        />
+        <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+          <div className="w-8 h-8 rounded-full bg-white/95 text-[#1A1817] flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
+            <Play className="w-3.5 h-3.5 fill-[#1A1817] ml-0.5" />
+          </div>
+        </div>
+      </div>
+
+      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+        <h3 className="font-sans text-[14px] font-bold text-on-surface dark:text-[#F5F1ED] truncate group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors">
+          <WorshipTitleText title={item.title} />
+        </h3>
+        <div className="flex items-center justify-between gap-2 text-[11.5px] text-on-surface-variant dark:text-[#A69D95]">
+          <span className="truncate">{item.singer}</span>
+          <span className="font-condensed font-bold text-secondary dark:text-[#FF8A5B] tabular-nums shrink-0">
+            {norm.completed
+              ? `100% · ${formatTime(norm.durationSec)}`
+              : `${formatTime(norm.positionSec)} / ${formatTime(norm.durationSec)}`}
+          </span>
+        </div>
+        <div className="w-full h-1.5 rounded-full bg-surface-container dark:bg-[#2A2420] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-secondary dark:bg-[#E85D24]"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+function OtherWorshipRow({
+  session,
+  index,
+  relativeLabel,
+  onPlayFromCard,
+  onLongPressTrigger,
+}: {
+  session: WorshipSession;
+  index: number;
+  relativeLabel: string;
+  onPlayFromCard: (session: WorshipSession) => void;
+  onLongPressTrigger: (session: WorshipSession) => void;
+}) {
+  const href = withAutoplayHref(session.href, session.slug);
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    session,
+    onLongPressTrigger
+  );
+
+  return (
+    <Link
+      href={href}
+      {...longPressBind}
+      onClick={(e) => {
+        if (consumeTriggeredClick(e)) return;
+        onPlayFromCard(session);
+      }}
+      className="group flex items-center gap-3.5 sm:gap-4 p-3.5 sm:p-4 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors select-none"
+    >
+      <span className="font-condensed text-[13px] font-bold text-on-surface-variant dark:text-[#A69D95] w-6 text-center tabular-nums shrink-0">
+        {String(index + 1).padStart(2, '0')}
+      </span>
+
+      <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-[#191614] border border-outline/40 dark:border-[#2C2622] shrink-0">
+        <SingerCoverImage
+          src={session.ministry.imageUrl}
+          alt={session.ministry.name}
+          singerName={session.ministry.name}
+          className="w-full h-full object-cover"
+        />
+      </div>
+
+      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+        <h3 className="font-sans text-[14px] sm:text-[15px] font-semibold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors truncate">
+          <WorshipTitleParts parts={session.titleParts} />
+        </h3>
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-on-surface-variant dark:text-[#A69D95]">
+          <span className="font-medium text-on-surface/85 dark:text-[#D9D1C9] truncate">
+            {session.ministry.name}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="truncate">{session.styleCategory.name}</span>
+          <span aria-hidden="true">·</span>
+          <span>{relativeLabel}</span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3 shrink-0">
+        <span className="hidden sm:inline-flex items-center gap-1 font-condensed text-[12px] text-on-surface-variant dark:text-[#A69D95] tabular-nums">
+          <Clock className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
+          {formatTime(session.defaultDurationSec)}
+        </span>
+        <div className="w-10 h-10 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] flex items-center justify-center text-on-surface dark:text-[#F5F1ED] group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white group-hover:border-transparent transition-colors">
+          <ChevronRight className="w-4 h-4" />
+        </div>
+      </div>
+    </Link>
+  );
+}
+
 interface CategoryRailProps {
   id: string;
   title: string;
@@ -650,6 +819,7 @@ interface CategoryRailProps {
   items: WorshipSession[];
   getRelativeLabel: (session: WorshipSession) => string;
   onPlaySession?: (session: WorshipSession) => void;
+  onLongPressTrigger: (session: WorshipSession) => void;
 }
 
 function CategoryRail({
@@ -659,6 +829,7 @@ function CategoryRail({
   items,
   getRelativeLabel,
   onPlaySession,
+  onLongPressTrigger,
 }: CategoryRailProps) {
   if (items.length === 0) return null;
 
@@ -686,6 +857,7 @@ function CategoryRail({
               session={item}
               relativeLabel={getRelativeLabel(item)}
               onPlaySession={onPlaySession}
+              onLongPressTrigger={onLongPressTrigger}
             />
           ))}
         </div>
@@ -701,9 +873,41 @@ interface NetflixHomeShellProps {
 export default function NetflixHomeShell({
   initialSessions,
 }: NetflixHomeShellProps) {
-  const [churchModalOpen, setChurchModalOpen] = useState(false);
   const { deviceId, favorites, progress, refresh } = useSupabaseAccount();
-  const { playSession } = useGlobalPlayer();
+  const {
+    playSession,
+    primeSessionCache,
+    openWorshipContextMenu,
+    openChurchModal,
+  } = useGlobalPlayer();
+
+  useEffect(() => {
+    primeSessionCache(initialSessions);
+  }, [initialSessions, primeSessionCache]);
+
+  const [randomSlugOrders, setRandomSlugOrders] = useState<{
+    carousel: string[];
+    classics: string[];
+    contemporary: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const classicSlugs: string[] = [];
+      const contempSlugs: string[] = [];
+      for (const s of initialSessions) {
+        const bucket = classifyWorshipStyle(s.styleCategory.name);
+        if (bucket === 'classic') classicSlugs.push(s.slug);
+        else if (bucket === 'contemporary') contempSlugs.push(s.slug);
+      }
+      setRandomSlugOrders({
+        carousel: shuffleStrings(initialSessions.map((s) => s.slug)),
+        classics: shuffleStrings(classicSlugs),
+        contemporary: shuffleStrings(contempSlugs),
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [initialSessions]);
 
   const sessionMap = useMemo(
     () => new Map(initialSessions.map((s) => [s.slug, s])),
@@ -834,15 +1038,6 @@ export default function NetflixHomeShell({
     };
   }, [isDark]);
 
-  useEffect(() => {
-    if (!churchModalOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setChurchModalOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [churchModalOpen]);
-
   const handleToggleTheme = () => {
     const next: PlayerThemeMode = isDark ? 'light' : 'dark';
     try {
@@ -861,12 +1056,6 @@ export default function NetflixHomeShell({
       return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     },
     () => null
-  );
-
-  const currentYear = useSyncExternalStore(
-    emptySubscribe,
-    () => new Date().getFullYear(),
-    () => 2026
   );
 
   const getRelativeLabel = useCallback(
@@ -891,9 +1080,14 @@ export default function NetflixHomeShell({
     [initialSessions]
   );
 
-  // Infinite carousel of up to 10 songs repeating seamlessly with singer's photo as cover
+  // Infinite carousel of up to 10 songs in randomized order on every open
   const carouselRepeatedHalf = useMemo(() => {
-    const upToTen = initialSessions.slice(0, 10);
+    const orderedPool = randomSlugOrders
+      ? randomSlugOrders.carousel
+          .map((slug) => sessionMap.get(slug))
+          .filter((s): s is WorshipSession => Boolean(s))
+      : initialSessions;
+    const upToTen = orderedPool.slice(0, 10);
     if (upToTen.length === 0) return [];
     const targetMinCards = Math.max(upToTen.length, 12);
     const out: { item: WorshipSession; key: string }[] = [];
@@ -908,9 +1102,9 @@ export default function NetflixHomeShell({
       loopIdx++;
     }
     return out;
-  }, [initialSessions]);
+  }, [initialSessions, randomSlugOrders, sessionMap]);
 
-  // 5 requested categories + remaining items list below
+  // 5 categories + remaining items list below (with randomized Clássicos & Contemporâneos)
   const categorized = useMemo(() => {
     const lastWeek: WorshipSession[] = [];
     const classics: WorshipSession[] = [];
@@ -946,64 +1140,30 @@ export default function NetflixHomeShell({
       }
     }
 
+    const orderedClassics = randomSlugOrders
+      ? randomSlugOrders.classics
+          .map((slug) => sessionMap.get(slug))
+          .filter((s): s is WorshipSession => Boolean(s))
+      : classics;
+
+    const orderedContemporary = randomSlugOrders
+      ? randomSlugOrders.contemporary
+          .map((slug) => sessionMap.get(slug))
+          .filter((s): s is WorshipSession => Boolean(s))
+      : contemporary;
+
     const others = initialSessions.filter((s) => !matchedIds.has(s.id));
 
     return {
       lastWeek,
-      classics,
-      contemporary,
+      classics: orderedClassics.length > 0 ? orderedClassics : classics,
+      contemporary:
+        orderedContemporary.length > 0 ? orderedContemporary : contemporary,
       harpa,
       animated,
       others,
     };
-  }, [initialSessions, todayMidnightTs]);
-
-  const visibleCategoryNav = useMemo(() => {
-    const list: { id: string; label: string; footerLabel: string }[] = [];
-    if (categorized.lastWeek.length > 0) {
-      list.push({
-        id: 'ultima-semana',
-        label: 'Última Semana',
-        footerLabel: 'Última Semana',
-      });
-    }
-    if (categorized.classics.length > 0) {
-      list.push({
-        id: 'classicos',
-        label: 'Clássicos',
-        footerLabel: 'Clássicos Inesquecíveis',
-      });
-    }
-    if (categorized.contemporary.length > 0) {
-      list.push({
-        id: 'contemporaneos',
-        label: 'Contemporâneos',
-        footerLabel: 'Contemporâneos',
-      });
-    }
-    if (categorized.harpa.length > 0) {
-      list.push({
-        id: 'harpa-crista',
-        label: 'Harpa Cristã',
-        footerLabel: 'Harpa Cristã',
-      });
-    }
-    if (categorized.animated.length > 0) {
-      list.push({
-        id: 'animados',
-        label: 'Animados',
-        footerLabel: 'Animados',
-      });
-    }
-    if (categorized.others.length > 0) {
-      list.push({
-        id: 'outros-louvores',
-        label: 'Acervo Geral',
-        footerLabel: 'Acervo Geral',
-      });
-    }
-    return list;
-  }, [categorized]);
+  }, [initialSessions, randomSlugOrders, sessionMap, todayMidnightTs]);
 
   return (
     <div
@@ -1011,77 +1171,9 @@ export default function NetflixHomeShell({
         isDark ? 'dark' : ''
       } min-h-screen flex flex-col bg-surface dark:bg-[#0F0D0C] text-on-surface dark:text-[#F5F1ED] transition-colors`}
     >
-      {/* Top Bar */}
-      <header className="sticky top-0 z-40 pt-safe bg-white/95 dark:bg-[#12100E]/95 backdrop-blur-md border-b border-outline/50 dark:border-[#2A2420] transition-colors">
-        <div className="h-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto flex items-center justify-between gap-4">
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 group"
-          >
-            <ChurchLogoBadge sizeClass="w-10 h-10" />
-            <div className="flex flex-col leading-none">
-              <span className="font-display text-[20px] sm:text-[22px] tracking-wide uppercase text-on-surface dark:text-[#F5F1ED] flex items-center gap-1">
-                <span className="text-secondary dark:text-[#E85D24]">REC</span>
-                <span>Music</span>
-              </span>
-              <span className="font-sans text-[10px] font-medium text-on-surface-variant dark:text-[#A69D95] tracking-tight hidden sm:block">
-                Igreja Reviver Em Cristo
-              </span>
-            </div>
-          </Link>
-
-          <nav
-            aria-label="Categorias de louvor"
-            className="hidden lg:flex items-center gap-6 text-[13px] font-medium text-on-surface-variant dark:text-[#A69D95]"
-          >
-            {visibleCategoryNav.map((cat) => (
-              <a
-                key={cat.id}
-                href={`#${cat.id}`}
-                className="hover:text-on-surface dark:hover:text-[#F5F1ED] transition-colors whitespace-nowrap shrink-0"
-              >
-                {cat.label}
-              </a>
-            ))}
-          </nav>
-
-          {/* Ações à direita: Ícone Igreja + Alternador Modo Claro/Escuro */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setChurchModalOpen(true)}
-              aria-label="Sobre a Igreja Reviver Em Cristo"
-              title="Igreja Reviver Em Cristo"
-              className="w-10 h-10 rounded-full bg-surface-container-low dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] text-secondary dark:text-[#E85D24] flex items-center justify-center hover:bg-surface-container dark:hover:bg-[#221D1A] transition-colors cursor-pointer shrink-0"
-            >
-              <Church className="w-4 h-4" strokeWidth={2} />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              aria-label={isDark ? 'Ativar modo claro' : 'Ativar modo escuro'}
-              className="h-10 px-3 sm:px-3.5 rounded-full bg-surface-container-low dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] text-[12px] font-semibold flex items-center gap-2 hover:bg-surface-container dark:hover:bg-[#221D1A] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {isDark ? (
-                <>
-                  <Sun className="w-4 h-4 text-[#E85D24]" />
-                  <span className="hidden sm:inline">Modo Claro</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-4 h-4 text-secondary" />
-                  <span className="hidden sm:inline">Modo Escuro</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1 flex flex-col gap-10 pb-16">
+      <main className="flex-1 flex flex-col gap-10 pb-36 sm:pb-40">
         {/* HERO SPOTLIGHT DINÂMICO (MUDA A CADA 15s) */}
-        {heroSessions.length > 0 && (
+        {heroSessions.length > 0 ? (
           <HeroSpotlight
             sessions={heroSessions}
             getRelativeLabel={getRelativeLabel}
@@ -1092,6 +1184,17 @@ export default function NetflixHomeShell({
             }
             onRequireAuth={() => {}}
             onPlaySession={(target) => handlePlayFromCard(target)}
+            onLongPressTrigger={openWorshipContextMenu}
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onOpenChurchModal={openChurchModal}
+          />
+        ) : (
+          <AppTopHeader
+            variant="surface"
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onOpenChurchModal={openChurchModal}
           />
         )}
 
@@ -1117,66 +1220,15 @@ export default function NetflixHomeShell({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {continueListeningItems.map((item) => {
-                const norm = normalizeListeningPosition(
-                  item.positionSec,
-                  item.durationSec
-                );
-                const pct = norm.completed ? 100 : Math.max(4, norm.percent);
-                const resumeHref = norm.completed
-                  ? `/p/${item.slug}?autoplay=1&queue=fresh`
-                  : `/p/${item.slug}?t=${Math.floor(norm.positionSec)}&autoplay=1&queue=fresh`;
-                const matchedSession = sessionMap.get(item.slug);
-                return (
-                  <Link
-                    key={`resume-${item.slug}`}
-                    href={resumeHref}
-                    onClick={() => {
-                      if (matchedSession) {
-                        handlePlayFromCard(
-                          matchedSession,
-                          norm.completed ? 0 : Math.floor(norm.positionSec)
-                        );
-                      }
-                    }}
-                    className="group rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-3 flex items-center gap-3.5 hover:border-secondary dark:hover:border-[#E85D24] shadow-xs transition-all"
-                  >
-                    <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-[#191614] shrink-0">
-                      <SingerCoverImage
-                        src={item.imageUrl}
-                        alt={item.title}
-                        singerName={item.singer}
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
-                        <div className="w-8 h-8 rounded-full bg-white/95 text-[#1A1817] flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
-                          <Play className="w-3.5 h-3.5 fill-[#1A1817] ml-0.5" />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-                      <h3 className="font-sans text-[14px] font-bold text-on-surface dark:text-[#F5F1ED] truncate group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors">
-                        {item.title}
-                      </h3>
-                      <div className="flex items-center justify-between gap-2 text-[11.5px] text-on-surface-variant dark:text-[#A69D95]">
-                        <span className="truncate">{item.singer}</span>
-                        <span className="font-condensed font-bold text-secondary dark:text-[#FF8A5B] tabular-nums shrink-0">
-                          {norm.completed
-                            ? `100% · ${formatTime(norm.durationSec)}`
-                            : `${formatTime(norm.positionSec)} / ${formatTime(norm.durationSec)}`}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-surface-container dark:bg-[#2A2420] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-secondary dark:bg-[#E85D24]"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  </Link>
-                );
-              })}
+              {continueListeningItems.map((item) => (
+                <ContinueListeningCard
+                  key={`resume-${item.slug}`}
+                  item={item}
+                  matchedSession={sessionMap.get(item.slug)}
+                  onPlayFromCard={handlePlayFromCard}
+                  onLongPressTrigger={openWorshipContextMenu}
+                />
+              ))}
             </div>
           </section>
         )}
@@ -1200,18 +1252,7 @@ export default function NetflixHomeShell({
             </div>
 
             <div className="relative w-full overflow-hidden py-1">
-              <motion.div
-                className="flex w-max will-change-transform"
-                animate={{ x: ['0%', '-50%'] }}
-                transition={{
-                  x: {
-                    repeat: Infinity,
-                    repeatType: 'loop',
-                    duration: Math.max(26, carouselRepeatedHalf.length * 2.6),
-                    ease: 'linear',
-                  },
-                }}
-              >
+              <div className="animate-rec-marquee">
                 <div className="flex shrink-0 gap-4 pr-4">
                   {carouselRepeatedHalf.map(({ item, key }) => (
                     <WorshipCoverCard
@@ -1219,6 +1260,7 @@ export default function NetflixHomeShell({
                       session={item}
                       relativeLabel={getRelativeLabel(item)}
                       onPlaySession={(target) => handlePlayFromCard(target)}
+                      onLongPressTrigger={openWorshipContextMenu}
                     />
                   ))}
                 </div>
@@ -1229,10 +1271,11 @@ export default function NetflixHomeShell({
                       session={item}
                       relativeLabel={getRelativeLabel(item)}
                       onPlaySession={(target) => handlePlayFromCard(target)}
+                      onLongPressTrigger={openWorshipContextMenu}
                     />
                   ))}
                 </div>
-              </motion.div>
+              </div>
             </div>
           </section>
         )}
@@ -1245,6 +1288,7 @@ export default function NetflixHomeShell({
           items={categorized.lastWeek}
           getRelativeLabel={getRelativeLabel}
           onPlaySession={(target) => handlePlayFromCard(target)}
+          onLongPressTrigger={openWorshipContextMenu}
         />
 
         <CategoryRail
@@ -1254,6 +1298,7 @@ export default function NetflixHomeShell({
           items={categorized.classics}
           getRelativeLabel={getRelativeLabel}
           onPlaySession={(target) => handlePlayFromCard(target)}
+          onLongPressTrigger={openWorshipContextMenu}
         />
 
         <CategoryRail
@@ -1263,6 +1308,7 @@ export default function NetflixHomeShell({
           items={categorized.contemporary}
           getRelativeLabel={getRelativeLabel}
           onPlaySession={(target) => handlePlayFromCard(target)}
+          onLongPressTrigger={openWorshipContextMenu}
         />
 
         <CategoryRail
@@ -1272,6 +1318,7 @@ export default function NetflixHomeShell({
           items={categorized.harpa}
           getRelativeLabel={getRelativeLabel}
           onPlaySession={(target) => handlePlayFromCard(target)}
+          onLongPressTrigger={openWorshipContextMenu}
         />
 
         <CategoryRail
@@ -1281,6 +1328,7 @@ export default function NetflixHomeShell({
           items={categorized.animated}
           getRelativeLabel={getRelativeLabel}
           onPlaySession={(target) => handlePlayFromCard(target)}
+          onLongPressTrigger={openWorshipContextMenu}
         />
 
         {/* LISTA DO ACERVO GERAL (OCULTA SE VAZIA) */}
@@ -1305,254 +1353,20 @@ export default function NetflixHomeShell({
             </div>
 
             <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] overflow-hidden divide-y divide-outline/40 dark:divide-[#2C2622]">
-              {categorized.others.map((session, idx) => {
-                const href = withAutoplayHref(session.href, session.slug);
-                const title = session.titleParts.join(' + ');
-                return (
-                  <Link
-                    key={session.id}
-                    href={href}
-                    onClick={() => handlePlayFromCard(session)}
-                    className="group flex items-center gap-3.5 sm:gap-4 p-3.5 sm:p-4 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors"
-                  >
-                    <span className="font-condensed text-[13px] font-bold text-on-surface-variant dark:text-[#A69D95] w-6 text-center tabular-nums shrink-0">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-
-                    <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-[#191614] border border-outline/40 dark:border-[#2C2622] shrink-0">
-                      <SingerCoverImage
-                        src={session.ministry.imageUrl}
-                        alt={session.ministry.name}
-                        singerName={session.ministry.name}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-
-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <h3 className="font-sans text-[14px] sm:text-[15px] font-semibold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors truncate">
-                        {title}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-on-surface-variant dark:text-[#A69D95]">
-                        <span className="font-medium text-on-surface/85 dark:text-[#D9D1C9] truncate">
-                          {session.ministry.name}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="truncate">{session.styleCategory.name}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{getRelativeLabel(session)}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="hidden sm:inline-flex items-center gap-1 font-condensed text-[12px] text-on-surface-variant dark:text-[#A69D95] tabular-nums">
-                        <Clock className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
-                        {formatTime(session.defaultDurationSec)}
-                      </span>
-                      <div className="w-10 h-10 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] flex items-center justify-center text-on-surface dark:text-[#F5F1ED] group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white group-hover:border-transparent transition-colors">
-                        <ChevronRight className="w-4 h-4" />
-                      </div>
-                    </div>
-                  </Link>
-                );
-              })}
+              {categorized.others.map((session, idx) => (
+                <OtherWorshipRow
+                  key={session.id}
+                  session={session}
+                  index={idx}
+                  relativeLabel={getRelativeLabel(session)}
+                  onPlayFromCard={handlePlayFromCard}
+                  onLongPressTrigger={openWorshipContextMenu}
+                />
+              ))}
             </div>
           </section>
         )}
       </main>
-
-      {/* FOOTER COMPLETO & REFINADO (com folga extra abaixo para o menu + mini player) */}
-      <footer className="bg-white dark:bg-[#141110] border-t border-outline/60 dark:border-[#2A2420] pb-40 transition-colors">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
-            {/* Coluna 1: Identidade da Igreja & REC Music */}
-            <div className="md:col-span-5 flex flex-col gap-3">
-              <div className="flex items-center gap-3">
-                <ChurchLogoBadge sizeClass="w-12 h-12" />
-                <div>
-                  <div className="font-display text-[22px] leading-none tracking-wide uppercase text-on-surface dark:text-[#F5F1ED]">
-                    <span className="text-secondary dark:text-[#E85D24]">REC</span>{' '}
-                    Music
-                  </div>
-                  <p className="font-sans text-[12px] font-semibold text-on-surface dark:text-[#F5F1ED] mt-1">
-                    Igreja Reviver Em Cristo
-                  </p>
-                </div>
-              </div>
-
-              <p className="font-sans text-[13px] text-on-surface-variant dark:text-[#A69D95] leading-relaxed max-w-md">
-                Acervo oficial de ministrações de louvor e adoração gravadas ao vivo nos cultos da Igreja Reviver Em Cristo, com letras sincronizadas e player contínuo.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] font-medium text-on-surface-variant dark:text-[#A69D95]">
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24] shrink-0" />
-                  <span>Várias unidades · Procure a mais próxima de você</span>
-                </span>
-                <span aria-hidden="true">·</span>
-                <a
-                  href={CHURCH_INSTAGRAM_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-secondary dark:text-[#E85D24] hover:underline font-semibold"
-                >
-                  <Instagram className="w-3.5 h-3.5" />
-                  <span>@recalagoas</span>
-                </a>
-              </div>
-            </div>
-
-            {/* Coluna 2: Categorias Ativas */}
-            <div className="md:col-span-4 flex flex-col gap-3">
-              <h3 className="font-condensed text-[12px] uppercase tracking-[0.14em] font-bold text-secondary dark:text-[#E85D24]">
-                Categorias do Acervo
-              </h3>
-              {visibleCategoryNav.length > 0 ? (
-                <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-[13px] font-sans text-on-surface-variant dark:text-[#A69D95]">
-                  {visibleCategoryNav.map((cat) => (
-                    <li key={`foot-${cat.id}`}>
-                      <a
-                        href={`#${cat.id}`}
-                        className="hover:text-secondary dark:hover:text-[#E85D24] transition-colors"
-                      >
-                        {cat.footerLabel}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-[13px] font-sans text-on-surface-variant dark:text-[#A69D95]">
-                  Use a aba Busca para explorar por calendário, voz ou estilo.
-                </p>
-              )}
-            </div>
-
-            {/* Coluna 3: Comunidade & Redes Sociais */}
-            <div className="md:col-span-3 flex flex-col gap-3">
-              <h3 className="font-condensed text-[12px] uppercase tracking-[0.14em] font-bold text-secondary dark:text-[#E85D24]">
-                Igreja &amp; Comunidade
-              </h3>
-
-              <div className="flex flex-col gap-2">
-                <a
-                  href={CHURCH_INSTAGRAM_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-10 px-4 rounded-xl bg-surface-container-low dark:bg-[#1E1A17] border border-outline/60 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] text-[12px] font-semibold inline-flex items-center justify-between gap-2 hover:border-secondary dark:hover:border-[#E85D24] transition-colors"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Instagram className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
-                    <span>@recalagoas</span>
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-on-surface-variant dark:text-[#A69D95]" />
-                </a>
-
-                <button
-                  type="button"
-                  onClick={() => setChurchModalOpen(true)}
-                  className="h-10 px-4 rounded-xl bg-surface-container-low dark:bg-[#1E1A17] border border-outline/60 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] text-[12px] font-semibold inline-flex items-center justify-between gap-2 hover:border-secondary dark:hover:border-[#E85D24] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Church className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
-                    <span>Conhecer a Igreja</span>
-                  </span>
-                  <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant dark:text-[#A69D95]" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-8 pt-6 border-t border-outline/40 dark:border-[#26201D] flex flex-col sm:flex-row items-center justify-between gap-2 text-[12px] text-on-surface-variant dark:text-[#A69D95]">
-            <span>
-              © {currentYear} Igreja Reviver Em Cristo · REC Music
-            </span>
-            <span className="tabular-nums">
-              {initialSessions.length}{' '}
-              {initialSessions.length === 1
-                ? 'louvor publicado no catálogo'
-                : 'louvores publicados no catálogo'}
-            </span>
-          </div>
-        </div>
-      </footer>
-
-      {/* MODAL DA IGREJA REVIVER EM CRISTO */}
-      {churchModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="church-modal-title"
-          onClick={() => setChurchModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white dark:bg-[#191614] rounded-t-3xl sm:rounded-3xl border border-outline/60 dark:border-[#2C2622] p-5 pb-safe shadow-2xl"
-          >
-            <div className="w-10 h-1 rounded-full bg-outline dark:bg-[#3A332E] mx-auto mb-4 sm:hidden" />
-
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <ChurchLogoBadge sizeClass="w-12 h-12" />
-                <div>
-                  <span className="font-condensed text-[11px] uppercase tracking-widest text-secondary dark:text-[#E85D24] font-bold">
-                    MINISTÉRIO DE LOUVOR
-                  </span>
-                  <h2
-                    id="church-modal-title"
-                    className="font-sans text-[18px] font-bold text-on-surface dark:text-[#F5F1ED] leading-tight mt-0.5"
-                  >
-                    Igreja Reviver Em Cristo
-                  </h2>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setChurchModalOpen(false)}
-                aria-label="Fechar"
-                className="w-10 h-10 -mr-1 -mt-1 rounded-full flex items-center justify-center text-on-surface-variant dark:text-[#A69D95] hover:bg-surface-container-low dark:hover:bg-[#221D1A] cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="mt-4 flex flex-col gap-3 text-[13.5px] text-on-surface-variant dark:text-[#A69D95] leading-relaxed">
-              <p>
-                A <strong className="text-on-surface dark:text-[#F5F1ED]">Igreja Reviver Em Cristo</strong> é uma comunidade cristã dedicada à adoração genuína, ao ensino da Palavra e ao avivamento, presente em várias unidades.
-              </p>
-              <p>
-                O <strong className="text-on-surface dark:text-[#F5F1ED]">REC Music</strong> reúne os momentos de louvor capturados ao vivo em nossos cultos para que toda a igreja possa reviver cada canção, acompanhar as letras e continuar adorando ao longo da semana.
-              </p>
-
-              <div className="flex items-center gap-2 text-[12px] font-medium text-on-surface dark:text-[#F5F1ED] bg-surface-container-low dark:bg-[#221D1A] rounded-xl px-3.5 py-2.5 border border-outline/40 dark:border-[#2C2622]">
-                <MapPin className="w-4 h-4 text-secondary dark:text-[#E85D24] shrink-0" />
-                <span>Várias unidades — procure a igreja mais próxima de você pelo nosso Instagram</span>
-              </div>
-            </div>
-
-            <div className="mt-5 flex items-center gap-2.5">
-              <a
-                href={CHURCH_INSTAGRAM_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex-1 h-11 rounded-full bg-secondary dark:bg-[#D94E18] text-white font-condensed text-[12px] tracking-wider uppercase font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all"
-              >
-                <Instagram className="w-4 h-4" />
-                <span>Instagram @recalagoas</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-
-              <button
-                type="button"
-                onClick={() => setChurchModalOpen(false)}
-                className="h-11 px-4 rounded-full bg-surface-container-low dark:bg-[#221D1A] text-on-surface dark:text-[#F5F1ED] border border-outline/60 dark:border-[#2C2622] font-condensed text-[12px] tracking-wider uppercase font-semibold cursor-pointer hover:bg-surface-container transition-colors"
-              >
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

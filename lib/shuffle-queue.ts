@@ -5,6 +5,7 @@ export interface CatalogNavItem {
   href: string;
   title: string;
   singer: string;
+  imageUrl?: string;
   recordedDate: string;
   recordedIsoDate: string;
   sortTs: number;
@@ -354,6 +355,51 @@ export function moveQueueItem(
   const updated: ShuffleQueueState = {
     order: swapped,
     cursor: Math.max(0, swapped.indexOf(currentSlug)),
+    signature: sig,
+    customized: true,
+  };
+  writeStoredShuffleQueue(updated);
+  return updated;
+}
+
+export function setQueueOrderPreserveCurrent(
+  orderedSlugs: string[],
+  items: CatalogNavItem[],
+  currentSlug: string
+): ShuffleQueueState {
+  const uniqueOrder = Array.from(new Set(orderedSlugs.filter(Boolean)));
+  const sig = buildCatalogSignature(items);
+  const idx = uniqueOrder.indexOf(currentSlug);
+  const updated: ShuffleQueueState = {
+    order: uniqueOrder,
+    cursor: Math.max(0, idx),
+    signature: sig,
+    customized: true,
+  };
+  writeStoredShuffleQueue(updated);
+  return updated;
+}
+
+export function insertNextInQueue(
+  queue: ShuffleQueueState | null,
+  items: CatalogNavItem[],
+  nextSlug: string,
+  currentSlug: string
+): ShuffleQueueState {
+  const baseOrder =
+    queue && queue.order.length > 0
+      ? [...queue.order]
+      : items.map((i) => i.slug);
+
+  const withoutNext = baseOrder.filter((s) => s !== nextSlug);
+  const curIdx = currentSlug ? withoutNext.indexOf(currentSlug) : -1;
+  const insertAt = curIdx >= 0 ? curIdx + 1 : 0;
+  withoutNext.splice(insertAt, 0, nextSlug);
+
+  const sig = buildCatalogSignature(items);
+  const updated: ShuffleQueueState = {
+    order: withoutNext,
+    cursor: Math.max(0, withoutNext.indexOf(currentSlug)),
     signature: sig,
     customized: true,
   };

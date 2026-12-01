@@ -1,13 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
-import Link from 'next/link';
 import {
   Radio,
   Play,
   Pause,
-  Sun,
-  Moon,
   Shuffle,
   Disc3,
   AudioLines,
@@ -28,8 +25,13 @@ import {
   setCustomQueueOrder,
 } from '@/lib/shuffle-queue';
 import { useGlobalPlayer } from './GlobalPlayerProvider';
+import {
+  AppTopHeader,
+  WorshipTitleParts,
+  WorshipTitleText,
+  useLongPressWorship,
+} from './WorshipUIHelpers';
 
-const CHURCH_LOGO_URL = 'https://i.ibb.co/bg5B2TgZ/logo.png';
 const LEGACY_HOME_THEME_KEY = 'rec-music-home-theme-v2';
 
 function subscribeHomeTheme(callback: () => void) {
@@ -39,6 +41,100 @@ function subscribeHomeTheme(callback: () => void) {
     window.removeEventListener('storage', callback);
     window.removeEventListener(GLOBAL_THEME_CHANGE_EVENT, callback);
   };
+}
+
+function RadioProgramRow({
+  session,
+  index,
+  isCurrent,
+  isPlaying,
+  onSelect,
+  onOpenContextMenu,
+}: {
+  session: WorshipSession;
+  index: number;
+  isCurrent: boolean;
+  isPlaying: boolean;
+  onSelect: () => void;
+  onOpenContextMenu: (session: WorshipSession) => void;
+}) {
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    session,
+    onOpenContextMenu
+  );
+
+  return (
+    <button
+      type="button"
+      {...longPressBind}
+      onClick={(e) => {
+        if (consumeTriggeredClick(e)) return;
+        onSelect();
+      }}
+      className={`w-full text-left p-3.5 flex items-center gap-3.5 transition-colors cursor-pointer select-none ${
+        isCurrent
+          ? 'bg-secondary/10 dark:bg-[#D94E18]/15'
+          : 'hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A]'
+      }`}
+    >
+      <span
+        className={`w-6 text-center font-condensed text-[12px] font-bold tabular-nums shrink-0 ${
+          isCurrent
+            ? 'text-secondary dark:text-[#E85D24]'
+            : 'text-on-surface-variant dark:text-[#A69D95]'
+        }`}
+      >
+        {String(index + 1).padStart(2, '0')}
+      </span>
+
+      <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#191614] shrink-0">
+        {session.ministry?.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={session.ministry.imageUrl}
+            alt={session.ministry.name}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover object-top"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center">
+            <Disc3 className="w-5 h-5 text-[#E85D24]" />
+          </div>
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <p
+          className={`font-sans text-[14px] font-semibold truncate ${
+            isCurrent
+              ? 'text-secondary dark:text-[#E85D24]'
+              : 'text-on-surface dark:text-[#F5F1ED]'
+          }`}
+        >
+          <WorshipTitleParts parts={session.titleParts} />
+        </p>
+        <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate mt-0.5">
+          {session.ministry?.name} · {formatTime(session.defaultDurationSec)}
+        </p>
+      </div>
+
+      <div
+        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+          isCurrent
+            ? 'bg-secondary dark:bg-[#D94E18] text-white'
+            : 'bg-surface-container-low dark:bg-[#221D1A] text-secondary dark:text-[#E85D24]'
+        }`}
+      >
+        {isCurrent && isPlaying ? (
+          <AudioLines className="w-4 h-4 animate-pulse" />
+        ) : (
+          <Play className="w-4 h-4 fill-current ml-0.5" />
+        )}
+      </div>
+    </button>
+  );
 }
 
 interface RadioModeShellProps {
@@ -55,7 +151,14 @@ export default function RadioModeShell({ initialSessions }: RadioModeShellProps)
     navigateWorship,
     orderedQueueItems,
     jumpToQueueItem,
+    primeSessionCache,
+    openChurchModal,
+    openWorshipContextMenu,
   } = useGlobalPlayer();
+
+  useEffect(() => {
+    primeSessionCache(initialSessions);
+  }, [initialSessions, primeSessionCache]);
 
   const getThemeSnapshot = useCallback((): PlayerThemeMode => {
     try {
@@ -106,6 +209,7 @@ export default function RadioModeShell({ initialSessions }: RadioModeShellProps)
         href: s.href || `/p/${s.slug}`,
         title: s.titleParts.join(' + '),
         singer: s.ministry?.name || 'Ministração',
+        imageUrl: s.ministry?.imageUrl || '',
         recordedDate: s.recordedDate || '',
         recordedIsoDate: s.recordedIsoDate || '',
         sortTs: 0,
@@ -206,50 +310,14 @@ export default function RadioModeShell({ initialSessions }: RadioModeShellProps)
         isDark ? 'dark' : ''
       } min-h-screen flex flex-col bg-surface dark:bg-[#0F0D0C] text-on-surface dark:text-[#F5F1ED] transition-colors`}
     >
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 pt-safe bg-white/95 dark:bg-[#12100E]/95 backdrop-blur-md border-b border-outline/50 dark:border-[#2A2420] transition-colors">
-        <div className="h-16 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto flex items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <div className="w-9 h-9 rounded-full bg-white ring-1 ring-outline/60 dark:ring-white/20 p-0.5 flex items-center justify-center overflow-hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={CHURCH_LOGO_URL}
-                alt="REC Music"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover rounded-full"
-              />
-            </div>
-            <div className="flex flex-col leading-none">
-              <span className="font-display text-[20px] sm:text-[22px] tracking-wide uppercase text-on-surface dark:text-[#F5F1ED] flex items-center gap-1">
-                <span className="text-secondary dark:text-[#E85D24]">REC</span>
-                <span>Music</span>
-              </span>
-              <span className="font-sans text-[10px] font-medium text-on-surface-variant dark:text-[#A69D95] hidden sm:block">
-                Rádio Contínua
-              </span>
-            </div>
-          </Link>
-
-          <button
-            type="button"
-            onClick={handleToggleTheme}
-            aria-label={isDark ? 'Ativar modo claro' : 'Ativar modo escuro'}
-            className="h-10 px-3.5 rounded-full bg-surface-container-low dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] text-[12px] font-semibold flex items-center gap-2 hover:bg-surface-container dark:hover:bg-[#221D1A] transition-colors cursor-pointer"
-          >
-            {isDark ? (
-              <>
-                <Sun className="w-4 h-4 text-[#E85D24]" />
-                <span className="hidden sm:inline">Modo Claro</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-4 h-4 text-secondary" />
-                <span className="hidden sm:inline">Modo Escuro</span>
-              </>
-            )}
-          </button>
-        </div>
-      </header>
+      {/* Top Bar não-fixa */}
+      <AppTopHeader
+        variant="surface"
+        isDark={isDark}
+        onToggleTheme={handleToggleTheme}
+        onOpenChurchModal={openChurchModal}
+        subtitle="Igreja Reviver Em Cristo"
+      />
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-44 flex flex-col gap-7">
         {/* Card Principal da Rádio REC */}
@@ -278,7 +346,10 @@ export default function RadioModeShell({ initialSessions }: RadioModeShellProps)
                   />
                   <span className="truncate">
                     {isPlaying ? 'Tocando agora: ' : 'Pausado: '}
-                    <strong>{currentTrack.title}</strong> · {activeSession.ministry.name}
+                    <strong>
+                      <WorshipTitleText title={currentTrack.title} plusClassName="text-[#FF8A5B]" />
+                    </strong>{' '}
+                    · {activeSession.ministry.name}
                   </span>
                 </div>
               )}
@@ -390,83 +461,24 @@ export default function RadioModeShell({ initialSessions }: RadioModeShellProps)
           </div>
 
           <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] divide-y divide-outline/40 dark:divide-[#2C2622] overflow-hidden">
-            {upcomingSessions.map((sess, idx) => {
-              const isCurrent = activeSession?.slug === sess.slug;
-              return (
-                <button
-                  key={sess.slug}
-                  type="button"
-                  onClick={() => {
-                    const navItem = catalogNav.find((n) => n.slug === sess.slug);
-                    if (navItem) {
-                      jumpToQueueItem(navItem, { navigateToPage: false });
-                    } else {
-                      playSession(sess, { autoplay: true });
-                    }
-                  }}
-                  className={`w-full text-left p-3.5 flex items-center gap-3.5 transition-colors cursor-pointer ${
-                    isCurrent
-                      ? 'bg-secondary/10 dark:bg-[#D94E18]/15'
-                      : 'hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A]'
-                  }`}
-                >
-                  <span
-                    className={`w-6 text-center font-condensed text-[12px] font-bold tabular-nums shrink-0 ${
-                      isCurrent
-                        ? 'text-secondary dark:text-[#E85D24]'
-                        : 'text-on-surface-variant dark:text-[#A69D95]'
-                    }`}
-                  >
-                    {String(idx + 1).padStart(2, '0')}
-                  </span>
-
-                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#191614] shrink-0">
-                    {sess.ministry?.imageUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={sess.ministry.imageUrl}
-                        alt={sess.ministry.name}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover object-top"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center">
-                        <Disc3 className="w-5 h-5 text-[#E85D24]" />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <p
-                      className={`font-sans text-[14px] font-semibold truncate ${
-                        isCurrent
-                          ? 'text-secondary dark:text-[#E85D24]'
-                          : 'text-on-surface dark:text-[#F5F1ED]'
-                      }`}
-                    >
-                      {sess.titleParts.join(' + ')}
-                    </p>
-                    <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate mt-0.5">
-                      {sess.ministry?.name} · {formatTime(sess.defaultDurationSec)}
-                    </p>
-                  </div>
-
-                  <div
-                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                      isCurrent
-                        ? 'bg-secondary dark:bg-[#D94E18] text-white'
-                        : 'bg-surface-container-low dark:bg-[#221D1A] text-secondary dark:text-[#E85D24]'
-                    }`}
-                  >
-                    {isCurrent && isPlaying ? (
-                      <AudioLines className="w-4 h-4 animate-pulse" />
-                    ) : (
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+            {upcomingSessions.map((sess, idx) => (
+              <RadioProgramRow
+                key={sess.slug}
+                session={sess}
+                index={idx}
+                isCurrent={activeSession?.slug === sess.slug}
+                isPlaying={isPlaying}
+                onSelect={() => {
+                  const navItem = catalogNav.find((n) => n.slug === sess.slug);
+                  if (navItem) {
+                    jumpToQueueItem(navItem, { navigateToPage: false });
+                  } else {
+                    playSession(sess, { autoplay: true });
+                  }
+                }}
+                onOpenContextMenu={openWorshipContextMenu}
+              />
+            ))}
           </div>
         </section>
       </main>

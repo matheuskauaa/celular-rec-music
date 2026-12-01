@@ -13,8 +13,6 @@ import {
   Heart,
   Clock,
   Repeat,
-  Sun,
-  Moon,
   Smartphone,
   Tv,
   Laptop,
@@ -48,8 +46,12 @@ import {
   renameDeviceProfile,
 } from '@/lib/supabase-client';
 import { useGlobalPlayer } from './GlobalPlayerProvider';
+import {
+  AppTopHeader,
+  WorshipTitleText,
+  useLongPressWorship,
+} from './WorshipUIHelpers';
 
-const CHURCH_LOGO_URL = 'https://i.ibb.co/bg5B2TgZ/logo.png';
 const LEGACY_HOME_THEME_KEY = 'rec-music-home-theme-v2';
 
 function subscribeHomeTheme(callback: () => void) {
@@ -59,6 +61,250 @@ function subscribeHomeTheme(callback: () => void) {
     window.removeEventListener('storage', callback);
     window.removeEventListener(GLOBAL_THEME_CHANGE_EVENT, callback);
   };
+}
+
+interface ContinueItem {
+  slug: string;
+  title: string;
+  singer: string;
+  imageUrl?: string;
+  positionSec: number;
+  durationSec: number;
+  updatedAt: string;
+}
+
+interface RepeatedItem {
+  slug: string;
+  title: string;
+  singer: string;
+  imageUrl?: string;
+  playCount: number;
+  listenSeconds: number;
+  positionSec: number;
+}
+
+function AccountContinueCard({
+  item,
+  matchedSession,
+  onPlay,
+  onOpenContextMenu,
+}: {
+  item: ContinueItem;
+  matchedSession?: WorshipSession;
+  onPlay: (session: WorshipSession, startSec: number) => void;
+  onOpenContextMenu: (session: WorshipSession) => void;
+}) {
+  const norm = normalizeListeningPosition(item.positionSec, item.durationSec);
+  const pct = Math.max(4, norm.percent);
+  const resumeHref = `/p/${item.slug}?t=${Math.floor(norm.positionSec)}&autoplay=1&queue=fresh`;
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    matchedSession,
+    onOpenContextMenu
+  );
+
+  return (
+    <Link
+      href={resumeHref}
+      {...longPressBind}
+      onClick={(e) => {
+        if (consumeTriggeredClick(e)) return;
+        if (matchedSession) {
+          onPlay(matchedSession, Math.floor(norm.positionSec));
+        }
+      }}
+      className="group rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-3.5 flex items-center gap-3.5 hover:border-secondary dark:hover:border-[#E85D24] transition-colors select-none"
+    >
+      <div className="w-16 h-16 rounded-xl overflow-hidden bg-[#191614] shrink-0 relative">
+        {item.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={item.imageUrl}
+            alt={item.title}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center">
+            <Disc3 className="w-6 h-6 text-[#E85D24]" />
+          </div>
+        )}
+        <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+          <Play className="w-5 h-5 fill-white text-white" />
+        </div>
+      </div>
+
+      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+        <div className="font-sans text-[14px] font-bold text-on-surface dark:text-[#F5F1ED] truncate group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors">
+          <WorshipTitleText title={item.title} />
+        </div>
+        <div className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate">
+          {item.singer} · Parou em{' '}
+          <strong className="text-secondary dark:text-[#E85D24] tabular-nums">
+            {formatTime(norm.positionSec)}
+          </strong>
+        </div>
+        <div className="w-full h-1.5 rounded-full bg-surface-container dark:bg-[#2A2420] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-secondary dark:bg-[#E85D24]"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+
+      <ChevronRight className="w-4 h-4 text-on-surface-variant dark:text-[#A69D95] shrink-0" />
+    </Link>
+  );
+}
+
+function AccountRepeatedRow({
+  item,
+  index,
+  matchedSession,
+  onPlay,
+  onOpenContextMenu,
+}: {
+  item: RepeatedItem;
+  index: number;
+  matchedSession?: WorshipSession;
+  onPlay: (session: WorshipSession) => void;
+  onOpenContextMenu: (session: WorshipSession) => void;
+}) {
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    matchedSession,
+    onOpenContextMenu
+  );
+
+  return (
+    <Link
+      href={`/p/${item.slug}?autoplay=1&queue=fresh`}
+      {...longPressBind}
+      onClick={(e) => {
+        if (consumeTriggeredClick(e)) return;
+        if (matchedSession) {
+          onPlay(matchedSession);
+        }
+      }}
+      className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors select-none"
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <span className="font-condensed text-[13px] font-bold text-secondary dark:text-[#E85D24] w-5 text-center tabular-nums shrink-0">
+          {index + 1}
+        </span>
+        <div className="min-w-0">
+          <div className="font-sans text-[13.5px] font-semibold text-on-surface dark:text-[#F5F1ED] truncate">
+            <WorshipTitleText title={item.title} />
+          </div>
+          <div className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate">
+            {item.singer}
+            {item.listenSeconds > 0 &&
+              ` · ${formatListeningDuration(item.listenSeconds)} ouvidos`}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2.5 shrink-0">
+        <span className="font-condensed text-[12px] font-bold uppercase tracking-wider text-on-surface-variant dark:text-[#A69D95] tabular-nums">
+          {item.playCount}x ouvido
+        </span>
+        <Play className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
+      </div>
+    </Link>
+  );
+}
+
+function AccountFavoriteRow({
+  slug,
+  title,
+  singer,
+  imageUrl,
+  matchedSession,
+  onPlay,
+  onRemove,
+  onOpenContextMenu,
+}: {
+  slug: string;
+  title: string;
+  singer: string;
+  imageUrl?: string;
+  matchedSession?: WorshipSession;
+  onPlay: (session: WorshipSession) => void;
+  onRemove: (slug: string) => void;
+  onOpenContextMenu: (session: WorshipSession) => void;
+}) {
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    matchedSession,
+    onOpenContextMenu
+  );
+
+  return (
+    <div
+      {...longPressBind}
+      className="flex items-center justify-between gap-3 p-3.5 hover:bg-surface-container-low/50 dark:hover:bg-[#221D1A] transition-colors select-none"
+    >
+      <Link
+        href={`/p/${slug}?autoplay=1&queue=fresh`}
+        onClick={(e) => {
+          if (consumeTriggeredClick(e)) return;
+          if (matchedSession) {
+            onPlay(matchedSession);
+          }
+        }}
+        className="flex items-center gap-3 min-w-0 flex-1"
+      >
+        <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#191614] shrink-0">
+          {imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={imageUrl}
+              alt={title}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center">
+              <Clock className="w-4 h-4 text-[#E85D24]" />
+            </div>
+          )}
+        </div>
+        <div className="min-w-0">
+          <div className="font-sans text-[14px] font-semibold text-on-surface dark:text-[#F5F1ED] truncate">
+            <WorshipTitleText title={title} />
+          </div>
+          <div className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate">
+            {singer}
+          </div>
+        </div>
+      </Link>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <Link
+          href={`/p/${slug}?autoplay=1&queue=fresh`}
+          onClick={(e) => {
+            if (consumeTriggeredClick(e)) return;
+            if (matchedSession) {
+              onPlay(matchedSession);
+            }
+          }}
+          aria-label={`Ouvir ${title}`}
+          className="w-9 h-9 rounded-full bg-secondary dark:bg-[#D94E18] text-white flex items-center justify-center hover:opacity-90"
+        >
+          <Play className="w-4 h-4 fill-white ml-0.5" />
+        </Link>
+        <button
+          type="button"
+          onClick={() => onRemove(slug)}
+          aria-label={`Remover ${title} dos favoritos`}
+          className="w-9 h-9 rounded-full bg-surface-container-low dark:bg-[#26201D] text-on-surface-variant dark:text-[#A69D95] hover:text-red-600 dark:hover:text-red-400 flex items-center justify-center cursor-pointer"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 interface AccountProfileShellProps {
@@ -76,7 +322,16 @@ export default function AccountProfileShell({
     progress,
     refresh,
   } = useSupabaseAccount();
-  const { playSession } = useGlobalPlayer();
+  const {
+    playSession,
+    primeSessionCache,
+    openChurchModal,
+    openWorshipContextMenu,
+  } = useGlobalPlayer();
+
+  useEffect(() => {
+    primeSessionCache(sessions);
+  }, [primeSessionCache, sessions]);
 
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
@@ -347,47 +602,14 @@ export default function AccountProfileShell({
         isDark ? 'dark' : ''
       } min-h-screen flex flex-col bg-surface dark:bg-[#0F0D0C] text-on-surface dark:text-[#F5F1ED] transition-colors`}
     >
-      {/* Top Bar */}
-      <header className="sticky top-0 z-40 pt-safe bg-white/95 dark:bg-[#12100E]/95 backdrop-blur-md border-b border-outline/50 dark:border-[#2A2420]">
-        <div className="h-16 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto flex items-center justify-between gap-4">
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
-          >
-            <div className="w-9 h-9 rounded-full bg-white ring-1 ring-outline/60 dark:ring-white/20 p-0.5 flex items-center justify-center overflow-hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={CHURCH_LOGO_URL}
-                alt="REC Music"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover rounded-full"
-              />
-            </div>
-            <span className="font-display text-[20px] tracking-wide uppercase text-on-surface dark:text-[#F5F1ED]">
-              <span className="text-secondary dark:text-[#E85D24]">REC</span> Music
-            </span>
-          </Link>
-
-          <button
-            type="button"
-            onClick={handleToggleTheme}
-            aria-label={isDark ? 'Ativar modo claro' : 'Ativar modo escuro'}
-            className="h-10 px-3.5 rounded-full bg-surface-container-low dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] text-[12px] font-semibold flex items-center gap-2 hover:bg-surface-container dark:hover:bg-[#221D1A] transition-colors cursor-pointer"
-          >
-            {isDark ? (
-              <>
-                <Sun className="w-4 h-4 text-[#E85D24]" />
-                <span className="hidden sm:inline">Modo Claro</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-4 h-4 text-secondary" />
-                <span className="hidden sm:inline">Modo Escuro</span>
-              </>
-            )}
-          </button>
-        </div>
-      </header>
+      {/* Top Bar não-fixa */}
+      <AppTopHeader
+        variant="surface"
+        isDark={isDark}
+        onToggleTheme={handleToggleTheme}
+        onOpenChurchModal={openChurchModal}
+        subtitle="Igreja Reviver Em Cristo"
+      />
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-7 pb-40 flex flex-col gap-7">
         {/* Cabeçalho do Perfil do Dispositivo (Sem Login Google) */}
@@ -507,72 +729,21 @@ export default function AccountProfileShell({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {continueItems.slice(0, 3).map((item) => {
-                const norm = normalizeListeningPosition(
-                  item.positionSec,
-                  item.durationSec
-                );
-                const pct = Math.max(4, norm.percent);
-                const resumeHref = `/p/${item.slug}?t=${Math.floor(
-                  norm.positionSec
-                )}&autoplay=1&queue=fresh`;
-                const matchedSession = sessionMap.get(item.slug);
-                return (
-                  <Link
-                    key={`cont-${item.slug}`}
-                    href={resumeHref}
-                    onClick={() => {
-                      if (matchedSession) {
-                        playSession(matchedSession, {
-                          startSec: Math.floor(norm.positionSec),
-                          autoplay: true,
-                          freshQueue: true,
-                        });
-                      }
-                    }}
-                    className="group rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-3.5 flex items-center gap-3.5 hover:border-secondary dark:hover:border-[#E85D24] transition-colors"
-                  >
-                    <div className="w-16 h-16 rounded-xl overflow-hidden bg-[#191614] shrink-0 relative">
-                      {item.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={item.imageUrl}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <Disc3 className="w-6 h-6 text-[#E85D24]" />
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Play className="w-5 h-5 fill-white text-white" />
-                      </div>
-                    </div>
-
-                    <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-                      <div className="font-sans text-[14px] font-bold text-on-surface dark:text-[#F5F1ED] truncate group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors">
-                        {item.title}
-                      </div>
-                      <div className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate">
-                        {item.singer} · Parou em{' '}
-                        <strong className="text-secondary dark:text-[#E85D24] tabular-nums">
-                          {formatTime(norm.positionSec)}
-                        </strong>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-surface-container dark:bg-[#2A2420] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-secondary dark:bg-[#E85D24]"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <ChevronRight className="w-4 h-4 text-on-surface-variant dark:text-[#A69D95] shrink-0" />
-                  </Link>
-                );
-              })}
+              {continueItems.slice(0, 3).map((item) => (
+                <AccountContinueCard
+                  key={`cont-${item.slug}`}
+                  item={item}
+                  matchedSession={sessionMap.get(item.slug)}
+                  onPlay={(sess, startSec) =>
+                    playSession(sess, {
+                      startSec,
+                      autoplay: true,
+                      freshQueue: true,
+                    })
+                  }
+                  onOpenContextMenu={openWorshipContextMenu}
+                />
+              ))}
             </div>
           )}
         </section>
@@ -595,47 +766,18 @@ export default function AccountProfileShell({
             </div>
           ) : (
             <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] divide-y divide-outline/40 dark:divide-[#2C2622] overflow-hidden">
-              {mostRepeatedItems.map((item, idx) => {
-                const matchedSession = sessionMap.get(item.slug);
-                return (
-                  <Link
-                    key={`rep-${item.slug}`}
-                    href={`/p/${item.slug}?autoplay=1&queue=fresh`}
-                    onClick={() => {
-                      if (matchedSession) {
-                        playSession(matchedSession, {
-                          autoplay: true,
-                          freshQueue: true,
-                        });
-                      }
-                    }}
-                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors"
-                  >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-condensed text-[13px] font-bold text-secondary dark:text-[#E85D24] w-5 text-center tabular-nums shrink-0">
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="font-sans text-[13.5px] font-semibold text-on-surface dark:text-[#F5F1ED] truncate">
-                        {item.title}
-                      </div>
-                      <div className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate">
-                        {item.singer}
-                        {item.listenSeconds > 0 &&
-                          ` · ${formatListeningDuration(item.listenSeconds)} ouvidos`}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <span className="font-condensed text-[12px] font-bold uppercase tracking-wider text-on-surface-variant dark:text-[#A69D95] tabular-nums">
-                      {item.playCount}x ouvido
-                    </span>
-                    <Play className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
-                  </div>
-                </Link>
-                );
-              })}
+              {mostRepeatedItems.map((item, idx) => (
+                <AccountRepeatedRow
+                  key={`rep-${item.slug}`}
+                  item={item}
+                  index={idx}
+                  matchedSession={sessionMap.get(item.slug)}
+                  onPlay={(sess) =>
+                    playSession(sess, { autoplay: true, freshQueue: true })
+                  }
+                  onOpenContextMenu={openWorshipContextMenu}
+                />
+              ))}
             </div>
           )}
         </section>
@@ -665,67 +807,19 @@ export default function AccountProfileShell({
                 const img = fav.image_url || cat?.ministry?.imageUrl;
 
                 return (
-                  <div
+                  <AccountFavoriteRow
                     key={`fav-${fav.slug}`}
-                    className="flex items-center justify-between gap-3 p-3.5 hover:bg-surface-container-low/50 dark:hover:bg-[#221D1A] transition-colors"
-                  >
-                    <Link
-                      href={`/p/${fav.slug}?autoplay=1&queue=fresh`}
-                      onClick={() => {
-                        if (cat) {
-                          playSession(cat, { autoplay: true, freshQueue: true });
-                        }
-                      }}
-                      className="flex items-center gap-3 min-w-0 flex-1"
-                    >
-                      <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#191614] shrink-0">
-                        {img ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={img}
-                            alt={title}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">
-                            <Clock className="w-4 h-4 text-[#E85D24]" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-sans text-[14px] font-semibold text-on-surface dark:text-[#F5F1ED] truncate">
-                          {title}
-                        </div>
-                        <div className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate">
-                          {singer}
-                        </div>
-                      </div>
-                    </Link>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Link
-                        href={`/p/${fav.slug}?autoplay=1&queue=fresh`}
-                        onClick={() => {
-                          if (cat) {
-                            playSession(cat, { autoplay: true, freshQueue: true });
-                          }
-                        }}
-                        aria-label={`Ouvir ${title}`}
-                        className="w-9 h-9 rounded-full bg-secondary dark:bg-[#D94E18] text-white flex items-center justify-center hover:opacity-90"
-                      >
-                        <Play className="w-4 h-4 fill-white ml-0.5" />
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => void handleRemoveFavorite(fav.slug)}
-                        aria-label={`Remover ${title} dos favoritos`}
-                        className="w-9 h-9 rounded-full bg-surface-container-low dark:bg-[#26201D] text-on-surface-variant dark:text-[#A69D95] hover:text-red-600 dark:hover:text-red-400 flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+                    slug={fav.slug}
+                    title={title}
+                    singer={singer}
+                    imageUrl={img}
+                    matchedSession={cat}
+                    onPlay={(sess) =>
+                      playSession(sess, { autoplay: true, freshQueue: true })
+                    }
+                    onRemove={(slug) => void handleRemoveFavorite(slug)}
+                    onOpenContextMenu={openWorshipContextMenu}
+                  />
                 );
               })}
             </div>

@@ -17,6 +17,7 @@ import {
 } from '@/lib/worship-data';
 import { generateStandaloneWorshipHtml } from '@/lib/html-generator';
 import { useGlobalPlayer } from './GlobalPlayerProvider';
+import { WorshipTitleParts } from './WorshipUIHelpers';
 
 const emptySubscribe = () => () => {};
 
@@ -71,7 +72,7 @@ export default function PostsDirectory({ initialPosts }: PostsDirectoryProps) {
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
-      <header className="sticky top-0 z-40 pt-safe bg-surface/95 backdrop-blur-md border-b border-outline/40">
+      <header className="relative z-30 pt-safe bg-surface border-b border-outline/40">
         <div className="h-14 px-4 max-w-5xl mx-auto flex items-center justify-between gap-3">
           <Link
             href="/"
@@ -136,12 +137,7 @@ export default function PostsDirectory({ initialPosts }: PostsDirectoryProps) {
                     className="group"
                   >
                     <h2 className="font-display text-[22px] leading-[26px] tracking-wide uppercase text-on-surface group-hover:text-secondary transition-colors">
-                      {post.titleParts.map((part, idx) => (
-                        <span key={idx}>
-                          {idx > 0 && <span className="text-secondary"> + </span>}
-                          {part}
-                        </span>
-                      ))}
+                      <WorshipTitleParts parts={post.titleParts} />
                     </h2>
                   </Link>
 

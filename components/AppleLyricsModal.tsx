@@ -120,7 +120,7 @@ export default function AppleLyricsModal({
                 src={coverUrl}
                 alt=""
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-center scale-150 blur-[84px] saturate-[1.45] brightness-[0.42] transform-gpu"
+                className="w-full h-full object-cover object-center scale-125 blur-[44px] saturate-[1.4] brightness-[0.42] transform-gpu"
               />
             ) : (
               <div className="w-full h-full bg-gradient-to-br from-[#2B1F1B] via-[#1A1C20] to-[#39160A]" />

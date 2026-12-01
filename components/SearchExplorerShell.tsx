@@ -20,9 +20,6 @@ import {
   ChevronRight,
   ArrowLeft,
   Clock,
-  Sun,
-  Moon,
-  Church,
   X,
   ListOrdered,
 } from 'lucide-react';
@@ -38,14 +35,19 @@ import {
   classifyWorshipStyle,
   isWithinLastWeek,
   resolveSessionRhythm,
+  getMinistrySlug,
 } from '@/lib/worship-data';
 import {
   CatalogNavItem,
   setCustomQueueOrder,
 } from '@/lib/shuffle-queue';
 import { useGlobalPlayer } from './GlobalPlayerProvider';
+import {
+  AppTopHeader,
+  WorshipTitleParts,
+  useLongPressWorship,
+} from './WorshipUIHelpers';
 
-const CHURCH_LOGO_URL = 'https://i.ibb.co/bg5B2TgZ/logo.png';
 const LEGACY_HOME_THEME_KEY = 'rec-music-home-theme-v2';
 const emptySubscribe = () => () => {};
 
@@ -167,9 +169,74 @@ function SessionThumb({
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
+      loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
       className="w-full h-full object-cover object-top"
     />
+  );
+}
+
+function SearchSongLink({
+  session,
+  subtitle,
+  lyricLine,
+  rankIndex,
+  rightSlot,
+  onPlay,
+  onLongPressTrigger,
+  className,
+}: {
+  session: WorshipSession;
+  subtitle: React.ReactNode;
+  lyricLine?: string | null;
+  rankIndex?: number;
+  rightSlot?: React.ReactNode;
+  onPlay: (session: WorshipSession) => void;
+  onLongPressTrigger: (session: WorshipSession) => void;
+  className?: string;
+}) {
+  const { longPressBind, consumeTriggeredClick } = useLongPressWorship(
+    session,
+    onLongPressTrigger
+  );
+  return (
+    <Link
+      href={withAutoplayHref(session.href, session.slug)}
+      {...longPressBind}
+      onClick={(e) => {
+        if (consumeTriggeredClick(e)) return;
+        onPlay(session);
+      }}
+      className={className}
+    >
+      {typeof rankIndex === 'number' && (
+        <span className="font-condensed text-[13px] font-bold text-secondary dark:text-[#E85D24] w-6 text-center tabular-nums shrink-0">
+          {String(rankIndex + 1).padStart(2, '0')}
+        </span>
+      )}
+      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden bg-[#191614] border border-outline/40 dark:border-[#2C2622] shrink-0">
+        <SessionThumb
+          src={session.ministry.imageUrl}
+          alt={session.ministry.name}
+          name={session.ministry.name}
+        />
+      </div>
+      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+        <p className="font-sans text-[14px] sm:text-[15px] font-bold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors truncate">
+          <WorshipTitleParts parts={session.titleParts} />
+        </p>
+        <div className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate">
+          {subtitle}
+        </div>
+        {lyricLine && (
+          <p className="font-sans text-[11.5px] italic text-secondary dark:text-[#FF8A5B] truncate mt-0.5">
+            Letra: &ldquo;{lyricLine}&rdquo;
+          </p>
+        )}
+      </div>
+      {rightSlot}
+    </Link>
   );
 }
 
@@ -181,11 +248,19 @@ export default function SearchExplorerShell({
   initialSessions,
 }: SearchExplorerShellProps) {
   const router = useRouter();
-  const { playSession } = useGlobalPlayer();
+  const {
+    playSession,
+    primeSessionCache,
+    openWorshipContextMenu,
+    openChurchModal,
+  } = useGlobalPlayer();
   const [query, setQuery] = useState('');
   const [activePanel, setActivePanel] = useState<ExplorerPanel>('overview');
-  const [selectedMinistry, setSelectedMinistry] = useState<string | null>(null);
   const [selectedStyleBucket, setSelectedStyleBucket] = useState<string | null>(null);
+
+  useEffect(() => {
+    primeSessionCache(initialSessions);
+  }, [initialSessions, primeSessionCache]);
 
   const getThemeSnapshot = useCallback((): PlayerThemeMode => {
     try {
@@ -263,6 +338,7 @@ export default function SearchExplorerShell({
         href: s.href || `/p/${s.slug}`,
         title: s.titleParts.join(' + '),
         singer: s.ministry?.name || 'Ministração',
+        imageUrl: s.ministry?.imageUrl || '',
         recordedDate: s.recordedDate || '',
         recordedIsoDate: s.recordedIsoDate || '',
         sortTs: getSessionSortTs(s),
@@ -515,21 +591,13 @@ export default function SearchExplorerShell({
     return groups.filter((g) => g.sessions.length > 0);
   }, [chronologicalDesc]);
 
-  const activeMinistryGroup = useMemo(() => {
-    if (!selectedMinistry) return ministriesList[0] || null;
-    return (
-      ministriesList.find((m) => m.name === selectedMinistry) ||
-      ministriesList[0] ||
-      null
-    );
-  }, [ministriesList, selectedMinistry]);
-
   const activeStyleGroup = useMemo(() => {
     if (!selectedStyleBucket) return stylesList[0] || null;
     return stylesList.find((g) => g.id === selectedStyleBucket) || stylesList[0] || null;
   }, [selectedStyleBucket, stylesList]);
 
   const isSearching = query.trim().length > 0;
+  const isOverviewMode = activePanel === 'overview' || isSearching;
 
   return (
     <div
@@ -537,95 +605,51 @@ export default function SearchExplorerShell({
         isDark ? 'dark' : ''
       } min-h-screen flex flex-col bg-surface dark:bg-[#0F0D0C] text-on-surface dark:text-[#F5F1ED] transition-colors`}
     >
-      {/* Top Bar */}
-      <header className="sticky top-0 z-40 pt-safe bg-white/95 dark:bg-[#12100E]/95 backdrop-blur-md border-b border-outline/50 dark:border-[#2A2420] transition-colors">
-        <div className="h-16 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto flex items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <div className="w-9 h-9 rounded-full bg-white ring-1 ring-outline/60 dark:ring-white/20 p-0.5 flex items-center justify-center overflow-hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={CHURCH_LOGO_URL}
-                alt="REC Music"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover rounded-full"
+      {/* Top Bar apenas no topo (não fixa durante rolagem) */}
+      <AppTopHeader
+        variant="surface"
+        isDark={isDark}
+        onToggleTheme={handleToggleTheme}
+        onOpenChurchModal={openChurchModal}
+        subtitle="Igreja Reviver Em Cristo"
+      />
+
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 pb-40 flex flex-col gap-6">
+        {/* Barra de Busca Universal Local (exibida na visão geral e durante digitação) */}
+        {isOverviewMode && (
+          <section className="flex flex-col gap-3">
+            <div>
+              <h1 className="font-display text-[28px] sm:text-[34px] leading-tight uppercase tracking-wide text-on-surface dark:text-[#F5F1ED]">
+                Encontrar Louvores
+              </h1>
+              <p className="font-sans text-[13px] text-on-surface-variant dark:text-[#A69D95] mt-0.5">
+                Busque por título, trecho da letra, quem ministra, data, estilo ou categoria.
+              </p>
+            </div>
+
+            <div className="relative">
+              <Search className="w-5 h-5 text-secondary dark:text-[#E85D24] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Ex: Tudo é perda, Vinícius Diniz, Harpa, novembro 2026..."
+                aria-label="Buscar louvores por título, letra, ministro, data ou estilo"
+                className="w-full h-13 pl-12 pr-12 rounded-2xl bg-white dark:bg-[#191614] border border-outline/80 dark:border-[#2C2622] text-[14px] sm:text-[15px] text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/65 dark:placeholder:text-[#A69D95]/65 shadow-sm focus:outline-none focus:border-secondary dark:focus:border-[#E85D24] transition-colors"
               />
-            </div>
-            <div className="flex flex-col leading-none">
-              <span className="font-display text-[20px] sm:text-[22px] tracking-wide uppercase text-on-surface dark:text-[#F5F1ED] flex items-center gap-1">
-                <span className="text-secondary dark:text-[#E85D24]">REC</span>
-                <span>Music</span>
-              </span>
-              <span className="font-sans text-[10px] font-medium text-on-surface-variant dark:text-[#A69D95] hidden sm:block">
-                Busca &amp; Descoberta
-              </span>
-            </div>
-          </Link>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href="/"
-              className="h-10 px-3.5 rounded-full bg-surface-container-low dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] text-[12px] font-semibold hidden sm:inline-flex items-center gap-1.5 hover:border-secondary dark:hover:border-[#E85D24] transition-colors"
-            >
-              <Church className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
-              <span>Catálogo</span>
-            </Link>
-
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              aria-label={isDark ? 'Ativar modo claro' : 'Ativar modo escuro'}
-              className="h-10 px-3.5 rounded-full bg-surface-container-low dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] text-[12px] font-semibold flex items-center gap-2 hover:bg-surface-container dark:hover:bg-[#221D1A] transition-colors cursor-pointer"
-            >
-              {isDark ? (
-                <>
-                  <Sun className="w-4 h-4 text-[#E85D24]" />
-                  <span className="hidden sm:inline">Modo Claro</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-4 h-4 text-secondary" />
-                  <span className="hidden sm:inline">Modo Escuro</span>
-                </>
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Limpar busca"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant dark:text-[#A69D95] hover:bg-surface-container-low dark:hover:bg-[#221D1A] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               )}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-40 flex flex-col gap-6">
-        {/* Barra de Busca Universal Local */}
-        <section className="flex flex-col gap-3">
-          <div>
-            <h1 className="font-display text-[28px] sm:text-[34px] leading-tight uppercase tracking-wide text-on-surface dark:text-[#F5F1ED]">
-              Encontrar Louvores
-            </h1>
-            <p className="font-sans text-[13px] text-on-surface-variant dark:text-[#A69D95] mt-0.5">
-              Busque por título, trecho da letra, quem ministra, data, estilo ou categoria.
-            </p>
-          </div>
-
-          <div className="relative">
-            <Search className="w-5 h-5 text-secondary dark:text-[#E85D24] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Ex: Tudo é perda, Sarah Oliveira, Harpa, outubro 2024, cálice..."
-              aria-label="Buscar louvores por título, letra, ministro, data ou estilo"
-              className="w-full h-13 pl-12 pr-12 rounded-2xl bg-white dark:bg-[#191614] border border-outline/80 dark:border-[#2C2622] text-[14px] sm:text-[15px] text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/65 dark:placeholder:text-[#A69D95]/65 shadow-sm focus:outline-none focus:border-secondary dark:focus:border-[#E85D24] transition-colors"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Limpar busca"
-                className="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant dark:text-[#A69D95] hover:bg-surface-container-low dark:hover:bg-[#221D1A] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </section>
+            </div>
+          </section>
+        )}
 
         {/* RESULTADOS DA BUSCA (quando usuário digita) */}
         {isSearching ? (
@@ -653,48 +677,30 @@ export default function SearchExplorerShell({
             {searchResults.length > 0 ? (
               <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] divide-y divide-outline/40 dark:divide-[#2C2622] overflow-hidden">
                 {searchResults.map(({ session, matchedLyricLine }) => (
-                  <Link
+                  <SearchSongLink
                     key={session.slug}
-                    href={withAutoplayHref(session.href, session.slug)}
-                    onClick={() =>
-                      playSession(session, { autoplay: true, freshQueue: true })
-                    }
-                    className="group flex items-center gap-3.5 p-3.5 sm:p-4 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors"
-                  >
-                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-[#191614] border border-outline/40 dark:border-[#2C2622] shrink-0">
-                      <SessionThumb
-                        src={session.ministry.imageUrl}
-                        alt={session.ministry.name}
-                        name={session.ministry.name}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <h2 className="font-sans text-[14px] sm:text-[15px] font-bold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors truncate">
-                        {session.titleParts.join(' + ')}
-                      </h2>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-on-surface-variant dark:text-[#A69D95]">
-                        <span className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
+                    session={session}
+                    onPlay={(s) => playSession(s, { autoplay: true, freshQueue: true })}
+                    onLongPressTrigger={openWorshipContextMenu}
+                    lyricLine={matchedLyricLine}
+                    subtitle={
+                      <span>
+                        <strong className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
                           {session.ministry.name}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{session.styleCategory.name}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{session.recordedDate}</span>
-                        <span aria-hidden="true">·</span>
+                        </strong>{' '}
+                        · {session.styleCategory.name} · {session.recordedDate} ·{' '}
                         <span className="tabular-nums">
                           {formatTime(session.defaultDurationSec)}
                         </span>
+                      </span>
+                    }
+                    rightSlot={
+                      <div className="w-10 h-10 rounded-full bg-secondary/10 dark:bg-[#D94E18]/20 text-secondary dark:text-[#FF8A5B] flex items-center justify-center shrink-0 group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white transition-colors">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
                       </div>
-                      {matchedLyricLine && (
-                        <p className="font-sans text-[11.5px] italic text-secondary dark:text-[#FF8A5B] truncate mt-0.5">
-                          Letra: &ldquo;{matchedLyricLine}&rdquo;
-                        </p>
-                      )}
-                    </div>
-                    <div className="w-10 h-10 rounded-full bg-secondary/10 dark:bg-[#D94E18]/20 text-secondary dark:text-[#FF8A5B] flex items-center justify-center shrink-0 group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white transition-colors">
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </div>
-                  </Link>
+                    }
+                    className="group flex items-center gap-3.5 p-3.5 sm:p-4 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors select-none"
+                  />
                 ))}
               </div>
             ) : (
@@ -811,41 +817,35 @@ export default function SearchExplorerShell({
             </button>
           </section>
         ) : (
-          /* SUB-VIEWS DOS 4 QUADRADOS */
+          /* SUB-VIEWS DOS 4 QUADRADOS (Cabeçalho circular de voltar + título como referência) */
           <section className="flex flex-col gap-5">
-            {/* Barra de retorno & troca rápida entre os 4 modos */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-start gap-3.5">
               <button
                 type="button"
                 onClick={() => setActivePanel('overview')}
-                className="h-10 px-3.5 rounded-full bg-white dark:bg-[#191614] border border-outline/70 dark:border-[#2C2622] text-[12px] font-semibold text-on-surface dark:text-[#F5F1ED] inline-flex items-center gap-1.5 hover:border-secondary dark:hover:border-[#E85D24] cursor-pointer"
+                aria-label="Voltar"
+                className="w-11 h-11 rounded-full bg-[#ECE5DF] dark:bg-[#221D1A] border border-outline/40 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] flex items-center justify-center hover:scale-95 active:scale-90 transition-all cursor-pointer shrink-0 mt-0.5"
               >
-                <ArrowLeft className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
-                <span>Voltar aos 4 painéis</span>
+                <ArrowLeft className="w-5 h-5" />
               </button>
 
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-surface-container-low dark:bg-[#191614] border border-outline/50 dark:border-[#2C2622] overflow-x-auto no-scrollbar">
-                {(
-                  [
-                    { id: 'calendar', label: 'Calendário' },
-                    { id: 'ministries', label: 'Vozes do Altar' },
-                    { id: 'styles', label: 'Estilos' },
-                    { id: 'recent', label: 'Novidades' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActivePanel(tab.id)}
-                    className={`h-8 px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                      activePanel === tab.id
-                        ? 'bg-secondary dark:bg-[#D94E18] text-white'
-                        : 'text-on-surface-variant dark:text-[#A69D95] hover:text-on-surface dark:hover:text-[#F5F1ED]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              <div className="min-w-0 flex-1">
+                <h1 className="font-display text-[26px] sm:text-[30px] leading-none uppercase tracking-wide text-on-surface dark:text-[#F5F1ED]">
+                  {activePanel === 'calendar' && 'Calendário'}
+                  {activePanel === 'ministries' && 'Vozes do Altar'}
+                  {activePanel === 'styles' && 'Estilos'}
+                  {activePanel === 'recent' && 'Novidades'}
+                </h1>
+                <p className="font-sans text-[13px] text-on-surface-variant dark:text-[#A69D95] mt-1">
+                  {activePanel === 'calendar' &&
+                    'Escolha o dia exato do culto para ouvir os louvores daquela data'}
+                  {activePanel === 'ministries' &&
+                    'Escolha um ministro para ouvir suas ministrações'}
+                  {activePanel === 'styles' &&
+                    'Navegue entre Clássicos, Contemporâneos, Harpa Cristã e Animados'}
+                  {activePanel === 'recent' &&
+                    'Ordem cronológica do culto mais recente para o mais antigo'}
+                </p>
               </div>
             </div>
 
@@ -989,31 +989,19 @@ export default function SearchExplorerShell({
                           </p>
                         )}
                         {displayList.map((s) => (
-                          <Link
+                          <SearchSongLink
                             key={s.slug}
-                            href={withAutoplayHref(s.href, s.slug)}
-                            onClick={() =>
-                              playSession(s, { autoplay: true, freshQueue: true })
+                            session={s}
+                            onPlay={(target) =>
+                              playSession(target, { autoplay: true, freshQueue: true })
                             }
-                            className="group p-3 rounded-2xl bg-surface-container-low/70 dark:bg-[#141110] border border-outline/50 dark:border-[#2C2622] hover:border-secondary dark:hover:border-[#E85D24] flex items-center gap-3 transition-colors"
-                          >
-                            <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                              <SessionThumb
-                                src={s.ministry.imageUrl}
-                                alt={s.ministry.name}
-                                name={s.ministry.name}
-                              />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="font-sans text-[13.5px] font-bold text-on-surface dark:text-[#F5F1ED] truncate group-hover:text-secondary dark:group-hover:text-[#E85D24]">
-                                {s.titleParts.join(' + ')}
-                              </p>
-                              <p className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate">
-                                {s.ministry.name} · {s.recordedDate}
-                              </p>
-                            </div>
-                            <Play className="w-4 h-4 text-secondary dark:text-[#E85D24] fill-current shrink-0" />
-                          </Link>
+                            onLongPressTrigger={openWorshipContextMenu}
+                            subtitle={`${s.ministry.name} · ${s.recordedDate}`}
+                            rightSlot={
+                              <Play className="w-4 h-4 text-secondary dark:text-[#E85D24] fill-current shrink-0" />
+                            }
+                            className="group p-3 rounded-2xl bg-surface-container-low/70 dark:bg-[#141110] border border-outline/50 dark:border-[#2C2622] hover:border-secondary dark:hover:border-[#E85D24] flex items-center gap-3 transition-colors select-none"
+                          />
                         ))}
                       </div>
                     );
@@ -1022,95 +1010,36 @@ export default function SearchExplorerShell({
               </div>
             )}
 
-            {/* SUB-VIEW 2: VOZES DO ALTAR (Ministros / Cantores) */}
+            {/* SUB-VIEW 2: VOZES DO ALTAR (Grade de fotos quadradas com foto mais recente de cada cantor -> abre /cantor/[slug]) */}
             {activePanel === 'ministries' && (
-              <div className="flex flex-col gap-5">
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                  {ministriesList.map((m) => {
-                    const active = activeMinistryGroup?.name === m.name;
-                    return (
-                      <button
-                        key={m.name}
-                        type="button"
-                        onClick={() => setSelectedMinistry(m.name)}
-                        className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
-                          active
-                            ? 'bg-secondary dark:bg-[#D94E18] text-white border-transparent shadow-md'
-                            : 'bg-white dark:bg-[#191614] border-outline/60 dark:border-[#2C2622] hover:border-secondary dark:hover:border-[#E85D24]'
-                        }`}
-                      >
-                        <div className="w-11 h-11 rounded-full overflow-hidden shrink-0 ring-2 ring-white/20">
-                          <SessionThumb src={m.imageUrl} alt={m.name} name={m.name} />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-sans text-[13px] font-bold truncate">{m.name}</p>
-                          <p
-                            className={`font-sans text-[11px] truncate ${
-                              active
-                                ? 'text-white/85'
-                                : 'text-on-surface-variant dark:text-[#A69D95]'
-                            }`}
-                          >
-                            {m.sessions.length}{' '}
-                            {m.sessions.length === 1 ? 'louvor' : 'louvores'}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {activeMinistryGroup && (
-                  <div className="rounded-3xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-4 sm:p-5 flex flex-col gap-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <span className="font-condensed text-[11px] uppercase tracking-widest font-bold text-secondary dark:text-[#E85D24]">
-                          Vozes do Altar
-                        </span>
-                        <h3 className="font-display text-[22px] sm:text-[26px] uppercase text-on-surface dark:text-[#F5F1ED]">
-                          {activeMinistryGroup.name}
-                        </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 sm:gap-5">
+                {ministriesList.map((m) => {
+                  const singerSlug = getMinistrySlug(m.name);
+                  return (
+                    <Link
+                      key={m.name}
+                      href={`/cantor/${singerSlug}`}
+                      className="group flex flex-col gap-2 focus:outline-none"
+                    >
+                      <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#191614] border border-outline/40 dark:border-[#2C2622] shadow-sm transition-transform duration-300 group-hover:scale-[1.02]">
+                        <SessionThumb
+                          src={m.imageUrl}
+                          alt={m.name}
+                          name={m.name}
+                        />
                       </div>
-
-                      {activeMinistryGroup.sessions.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            launchOrderedPlayback(activeMinistryGroup.sessions)
-                          }
-                          className="h-10 px-4 rounded-full bg-secondary dark:bg-[#D94E18] text-white font-condensed text-[12px] uppercase tracking-wider font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-white" />
-                          <span>Ouvir tudo de {activeMinistryGroup.name}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="divide-y divide-outline/40 dark:divide-[#2C2622]">
-                      {activeMinistryGroup.sessions.map((s) => (
-                        <Link
-                          key={s.slug}
-                          href={withAutoplayHref(s.href, s.slug)}
-                          onClick={() =>
-                            playSession(s, { autoplay: true, freshQueue: true })
-                          }
-                          className="group py-3 flex items-center justify-between gap-3 hover:opacity-90"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-sans text-[14px] font-bold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] truncate">
-                              {s.titleParts.join(' + ')}
-                            </p>
-                            <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate">
-                              {s.styleCategory.name} · {s.recordedDate} ·{' '}
-                              {formatTime(s.defaultDurationSec)}
-                            </p>
-                          </div>
-                          <Play className="w-4 h-4 text-secondary dark:text-[#E85D24] fill-current shrink-0" />
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                      <div className="px-0.5 min-w-0">
+                        <p className="font-sans text-[14px] sm:text-[15px] font-bold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] transition-colors truncate">
+                          {m.name}
+                        </p>
+                        <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate">
+                          {m.sessions.length}{' '}
+                          {m.sessions.length === 1 ? 'louvor' : 'louvores'}
+                        </p>
+                      </div>
+                    </Link>
+                  );
+                })}
               </div>
             )}
 
@@ -1176,33 +1105,19 @@ export default function SearchExplorerShell({
 
                     <div className="divide-y divide-outline/40 dark:divide-[#2C2622]">
                       {activeStyleGroup.sessions.map((s) => (
-                        <Link
+                        <SearchSongLink
                           key={s.slug}
-                          href={withAutoplayHref(s.href, s.slug)}
-                          onClick={() =>
-                            playSession(s, { autoplay: true, freshQueue: true })
+                          session={s}
+                          onPlay={(target) =>
+                            playSession(target, { autoplay: true, freshQueue: true })
                           }
-                          className="group py-3 flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                              <SessionThumb
-                                src={s.ministry.imageUrl}
-                                alt={s.ministry.name}
-                                name={s.ministry.name}
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-sans text-[14px] font-bold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] truncate">
-                                {s.titleParts.join(' + ')}
-                              </p>
-                              <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] truncate">
-                                {s.ministry.name} · {getRelativeLabel(s)}
-                              </p>
-                            </div>
-                          </div>
-                          <Play className="w-4 h-4 text-secondary dark:text-[#E85D24] fill-current shrink-0" />
-                        </Link>
+                          onLongPressTrigger={openWorshipContextMenu}
+                          subtitle={`${s.ministry.name} · ${getRelativeLabel(s)}`}
+                          rightSlot={
+                            <Play className="w-4 h-4 text-secondary dark:text-[#E85D24] fill-current shrink-0" />
+                          }
+                          className="group py-3 flex items-center gap-3 select-none"
+                        />
                       ))}
                     </div>
                   </div>
@@ -1237,46 +1152,35 @@ export default function SearchExplorerShell({
 
                 <div className="divide-y divide-outline/40 dark:divide-[#2C2622]">
                   {chronologicalDesc.map((s, idx) => (
-                    <Link
+                    <SearchSongLink
                       key={s.slug}
-                      href={withAutoplayHref(s.href, s.slug)}
-                      onClick={() =>
-                        playSession(s, { autoplay: true, freshQueue: true })
+                      session={s}
+                      rankIndex={idx}
+                      onPlay={(target) =>
+                        playSession(target, { autoplay: true, freshQueue: true })
                       }
-                      className="group py-3.5 flex items-center gap-3.5 hover:bg-surface-container-low/40 dark:hover:bg-[#221D1A]/40 -mx-2 px-2 rounded-2xl transition-colors"
-                    >
-                      <span className="font-condensed text-[13px] font-bold text-secondary dark:text-[#E85D24] w-6 text-center tabular-nums shrink-0">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
-                      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0">
-                        <SessionThumb
-                          src={s.ministry.imageUrl}
-                          alt={s.ministry.name}
-                          name={s.ministry.name}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="font-sans text-[14px] sm:text-[15px] font-bold text-on-surface dark:text-[#F5F1ED] group-hover:text-secondary dark:group-hover:text-[#E85D24] truncate">
-                          {s.titleParts.join(' + ')}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-on-surface-variant dark:text-[#A69D95]">
-                          <span className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
+                      onLongPressTrigger={openWorshipContextMenu}
+                      subtitle={
+                        <span>
+                          <strong className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
                             {s.ministry.name}
+                          </strong>{' '}
+                          · {s.recordedDate} · {getRelativeLabel(s)}
+                        </span>
+                      }
+                      rightSlot={
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span className="hidden sm:inline-flex items-center gap-1 font-condensed text-[12px] text-on-surface-variant dark:text-[#A69D95] tabular-nums">
+                            <Clock className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
+                            {formatTime(s.defaultDurationSec)}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span>{s.recordedDate}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{getRelativeLabel(s)}</span>
+                          <div className="w-9 h-9 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] flex items-center justify-center text-secondary dark:text-[#E85D24] group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white group-hover:border-transparent transition-colors">
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          </div>
                         </div>
-                      </div>
-                      <span className="hidden sm:inline-flex items-center gap-1 font-condensed text-[12px] text-on-surface-variant dark:text-[#A69D95] tabular-nums shrink-0">
-                        <Clock className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
-                        {formatTime(s.defaultDurationSec)}
-                      </span>
-                      <div className="w-9 h-9 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] flex items-center justify-center text-secondary dark:text-[#E85D24] group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white group-hover:border-transparent transition-colors shrink-0">
-                        <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                      </div>
-                    </Link>
+                      }
+                      className="group py-3.5 flex items-center gap-3.5 hover:bg-surface-container-low/40 dark:hover:bg-[#221D1A]/40 -mx-2 px-2 rounded-2xl transition-colors select-none"
+                    />
                   ))}
                 </div>
               </div>
