@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   X,
   Play,
@@ -69,8 +69,17 @@ export default function AppleLyricsModal({
   onNextTrack,
   onSeek,
 }: AppleLyricsModalProps) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
@@ -93,6 +102,12 @@ export default function AppleLyricsModal({
     () => buildStanzas(displayedTrack?.lyrics || []),
     [displayedTrack?.lyrics]
   );
+
+  useEffect(() => {
+    if (open && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [open, safeIdx]);
 
   const coverUrl = session.ministry?.imageUrl || session.styleCategory?.imageUrl || '';
   const safeDuration = Math.max(1, duration || session.defaultDurationSec || 1);
@@ -129,8 +144,8 @@ export default function AppleLyricsModal({
           </div>
 
           {/* Handle + Cabeçalho estilo Apple Music */}
-          <header className="relative z-10 pt-safe px-5 sm:px-8 pt-3 pb-3 border-b border-white/10 backdrop-blur-md bg-black/15">
-            <div className="max-w-2xl mx-auto flex flex-col gap-3">
+          <header className="relative z-10 pt-safe border-b border-white/10 backdrop-blur-md bg-black/20">
+            <div className="px-5 sm:px-8 pt-4 pb-3.5 max-w-2xl mx-auto flex flex-col gap-3">
               <div className="w-10 h-1 rounded-full bg-white/35 mx-auto" aria-hidden="true" />
 
               <div className="flex items-center justify-between gap-3">
@@ -211,7 +226,10 @@ export default function AppleLyricsModal({
           </header>
 
           {/* Área de rolagem da letra estilo Apple Music */}
-          <div className="relative z-10 flex-1 overflow-y-auto no-scrollbar px-6 sm:px-10 py-8">
+          <div
+            ref={scrollContainerRef}
+            className="relative z-10 flex-1 overflow-y-auto no-scrollbar px-6 sm:px-10 py-8"
+          >
             <div className="max-w-2xl mx-auto">
               {stanzas.length > 0 ? (
                 <div className="flex flex-col gap-7 pb-10">

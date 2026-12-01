@@ -235,11 +235,12 @@ export default function SingerProfileShell({
           <div className="w-full h-full bg-gradient-to-br from-[#2B201B] via-[#1E252A] to-[#121517]" />
         )}
         <div className="absolute inset-0 bg-[#1B2226]/45" />
-        <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/30 to-black/75" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/25 to-black/75" />
       </div>
 
       {/* Main Content */}
-      <div className="relative z-10 w-full max-w-2xl mx-auto px-4 sm:px-6 pt-safe pt-4 pb-44 flex flex-col gap-6">
+      <div className="relative z-10 w-full pt-safe">
+      <div className="w-full max-w-2xl mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-44 flex flex-col gap-6">
         {/* Top back button */}
         <div className="flex items-center justify-between">
           <button
@@ -316,6 +317,7 @@ export default function SingerProfileShell({
             />
           ))}
         </section>
+      </div>
       </div>
     </div>
   );

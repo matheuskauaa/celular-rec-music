@@ -241,7 +241,7 @@ export default function RadioModeShell({ initialSessions }: RadioModeShellProps)
       {
         id: 'adoracao-calma',
         title: 'Adoração Profunda',
-        subtitle: 'Clima calmo, espontâneo e oração contínua',
+        subtitle: 'Adoração espontânea, profunda e oração contínua',
         sessions: calmList.length > 0 ? calmList : initialSessions,
         gradient: 'from-[#1E293B] via-[#283645] to-[#0F172A]',
       },

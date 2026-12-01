@@ -94,11 +94,15 @@ export function AppTopHeader({
     <header
       className={
         isOverlay
-          ? 'relative z-30 pt-safe px-4 sm:px-6 lg:px-8 pt-3.5 pb-2 max-w-7xl mx-auto w-full'
-          : 'relative z-30 pt-safe px-4 sm:px-6 lg:px-8 pt-3.5 pb-2 max-w-5xl mx-auto w-full'
+          ? 'relative z-30 w-full pt-safe bg-gradient-to-b from-black/70 via-black/30 to-transparent'
+          : 'relative z-30 w-full pt-safe bg-gradient-to-b from-black/[0.15] via-black/[0.05] to-transparent dark:from-black/75 dark:via-black/30 dark:to-transparent'
       }
     >
-      <div className="flex items-center justify-between gap-4">
+      <div
+        className={`${
+          isOverlay ? 'max-w-7xl' : 'max-w-5xl'
+        } mx-auto w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-3.5 flex items-center justify-between gap-4`}
+      >
         {/* Esquerda: Logo circular da igreja + Botão circular tema */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
@@ -152,7 +156,7 @@ export function AppTopHeader({
           <span
             className={`font-sans text-[11px] font-medium tracking-tight mt-0.5 ${
               isOverlay
-                ? 'text-white/80 drop-shadow-xs'
+                ? 'text-white/85 drop-shadow-xs'
                 : 'text-on-surface-variant dark:text-[#A69D95]'
             }`}
           >

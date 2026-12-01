@@ -5,6 +5,7 @@ import {
   useMemo,
   useEffect,
   useCallback,
+  useRef,
   useSyncExternalStore,
 } from 'react';
 import Link from 'next/link';
@@ -831,6 +832,14 @@ function CategoryRail({
   onPlaySession,
   onLongPressTrigger,
 }: CategoryRailProps) {
+  const railRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (railRef.current) {
+      railRef.current.scrollLeft = 0;
+    }
+  }, [items]);
+
   if (items.length === 0) return null;
 
   return (
@@ -849,8 +858,12 @@ function CategoryRail({
         </span>
       </div>
 
-      <div className="w-full overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-pl-4 sm:scroll-pl-6 lg:scroll-pl-8 scroll-pr-4 sm:scroll-pr-6 lg:scroll-pr-8">
-        <div className="flex gap-3.5 sm:gap-4 px-4 sm:px-6 lg:px-8 w-max min-w-full lg:max-w-7xl lg:mx-auto">
+      <div
+        ref={railRef}
+        dir="ltr"
+        className="w-full overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-pl-4 sm:scroll-pl-6 lg:scroll-pl-[max(2rem,calc((100vw-80rem)/2+2rem))] scroll-pr-4 sm:scroll-pr-6"
+      >
+        <div className="flex items-start justify-start gap-3.5 sm:gap-4 px-4 sm:px-6 lg:px-[max(2rem,calc((100vw-80rem)/2+2rem))] w-max">
           {items.map((item) => (
             <WorshipCoverCard
               key={`${id}-${item.id}`}
@@ -889,21 +902,29 @@ export default function NetflixHomeShell({
     carousel: string[];
     classics: string[];
     contemporary: string[];
+    harpa: string[];
+    animated: string[];
   } | null>(null);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       const classicSlugs: string[] = [];
       const contempSlugs: string[] = [];
+      const harpaSlugs: string[] = [];
+      const animatedSlugs: string[] = [];
       for (const s of initialSessions) {
         const bucket = classifyWorshipStyle(s.styleCategory.name);
         if (bucket === 'classic') classicSlugs.push(s.slug);
         else if (bucket === 'contemporary') contempSlugs.push(s.slug);
+        else if (bucket === 'harpa') harpaSlugs.push(s.slug);
+        else if (bucket === 'animated') animatedSlugs.push(s.slug);
       }
       setRandomSlugOrders({
         carousel: shuffleStrings(initialSessions.map((s) => s.slug)),
         classics: shuffleStrings(classicSlugs),
         contemporary: shuffleStrings(contempSlugs),
+        harpa: shuffleStrings(harpaSlugs),
+        animated: shuffleStrings(animatedSlugs),
       });
     });
     return () => cancelAnimationFrame(raf);
@@ -1152,6 +1173,18 @@ export default function NetflixHomeShell({
           .filter((s): s is WorshipSession => Boolean(s))
       : contemporary;
 
+    const orderedHarpa = randomSlugOrders
+      ? randomSlugOrders.harpa
+          .map((slug) => sessionMap.get(slug))
+          .filter((s): s is WorshipSession => Boolean(s))
+      : harpa;
+
+    const orderedAnimated = randomSlugOrders
+      ? randomSlugOrders.animated
+          .map((slug) => sessionMap.get(slug))
+          .filter((s): s is WorshipSession => Boolean(s))
+      : animated;
+
     const others = initialSessions.filter((s) => !matchedIds.has(s.id));
 
     return {
@@ -1159,8 +1192,8 @@ export default function NetflixHomeShell({
       classics: orderedClassics.length > 0 ? orderedClassics : classics,
       contemporary:
         orderedContemporary.length > 0 ? orderedContemporary : contemporary,
-      harpa,
-      animated,
+      harpa: orderedHarpa.length > 0 ? orderedHarpa : harpa,
+      animated: orderedAnimated.length > 0 ? orderedAnimated : animated,
       others,
     };
   }, [initialSessions, randomSlugOrders, sessionMap, todayMidnightTs]);
