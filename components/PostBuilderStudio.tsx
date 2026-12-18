@@ -49,7 +49,6 @@ import {
   LogOut,
   Eye,
   RefreshCw,
-  CloudUpload,
 } from 'lucide-react';
 import {
   WorshipSession,
@@ -149,6 +148,7 @@ export default function PostBuilderStudio() {
   }>({ kind: 'idle', message: '' });
   const [copiedBackupJson, setCopiedBackupJson] = useState(false);
   const [hasPendingGithubSync, setHasPendingGithubSync] = useState(false);
+  const [pendingChangesCount, setPendingChangesCount] = useState(0);
   const [isSyncingGithub, setIsSyncingGithub] = useState(false);
   const [githubSyncNotice, setGithubSyncNotice] = useState<{
     kind: 'success' | 'error' | 'needs-token';
@@ -349,11 +349,10 @@ export default function PostBuilderStudio() {
               parsedDraft.sessions.length > 0
             ) {
               setCatalogSessions(parsedDraft.sessions);
-              setHasPendingGithubSync(true);
               setSyncStatus({
                 kind: 'export-needed',
                 message:
-                  'Rascunho local carregado. Atualize no GitHub ou exporte o louvores.json quando finalizar.',
+                  'Rascunho local carregado. Faça seus ajustes no Gerenciador Novo e registre quando concluir.',
               });
               setLoadingCatalog(false);
               return;
@@ -790,54 +789,60 @@ export default function PostBuilderStudio() {
     waveformPeaks,
   ]);
 
-  const persistCatalogList = useCallback(async (nextList: WorshipSession[]) => {
-    const cleanList = stripWaveformFromSessions(nextList);
-    setCatalogSessions(cleanList);
-    setHasPendingGithubSync(true);
-    setGithubSyncNotice(null);
+  const persistCatalogList = useCallback(
+    async (nextList: WorshipSession[], options?: { countAsEdit?: boolean }) => {
+      const cleanList = stripWaveformFromSessions(nextList);
+      setCatalogSessions(cleanList);
+      if (options?.countAsEdit !== false) {
+        setHasPendingGithubSync(true);
+        setPendingChangesCount((c) => c + 1);
+      }
+      setGithubSyncNotice(null);
 
-    const backupPayload: WorshipBackupFile = {
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      sessions: cleanList,
-    };
+      const backupPayload: WorshipBackupFile = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        sessions: cleanList,
+      };
 
-    try {
-      localStorage.setItem(DRAFT_CATALOG_KEY, JSON.stringify(backupPayload));
-    } catch {
-      // Ignore storage quota issues
-    }
+      try {
+        localStorage.setItem(DRAFT_CATALOG_KEY, JSON.stringify(backupPayload));
+      } catch {
+        // Ignore storage quota issues
+      }
 
-    try {
-      const res = await fetch('/api/catalog/backup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(backupPayload),
-      });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        if (data.backup?.sessions) {
-          setCatalogSessions(data.backup.sessions);
+      try {
+        const res = await fetch('/api/catalog/backup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(backupPayload),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          if (data.backup?.sessions) {
+            setCatalogSessions(data.backup.sessions);
+          }
+          setSyncStatus({
+            kind: 'export-needed',
+            message:
+              'Alteração salva no rascunho. Registre no Gerenciador Novo ou exporte o louvores.json.',
+          });
+        } else {
+          setSyncStatus({
+            kind: 'error',
+            message: data.error || 'Erro ao sincronizar catálogo.',
+          });
         }
+      } catch {
         setSyncStatus({
           kind: 'export-needed',
           message:
-            'Alteração pronta! Clique em "Atualizar no sistema" abaixo para publicar direto no GitHub.',
-        });
-      } else {
-        setSyncStatus({
-          kind: 'error',
-          message: data.error || 'Erro ao sincronizar catálogo.',
+            'Alteração salva localmente. Registre no Gerenciador Novo ou clique em "Exportar louvores.json".',
         });
       }
-    } catch {
-      setSyncStatus({
-        kind: 'export-needed',
-        message:
-          'Alteração salva localmente. Clique em "Atualizar no sistema" ou "Salvar .json".',
-      });
-    }
-  }, []);
+    },
+    []
+  );
 
   const handleSaveToCatalog = async () => {
     setPublishError(null);
@@ -991,6 +996,7 @@ export default function PostBuilderStudio() {
           setCatalogSessions(data.backup.sessions);
         }
         setHasPendingGithubSync(false);
+        setPendingChangesCount(0);
         setSyncStatus({
           kind: 'saved-public',
           message: 'Catálogo publicado diretamente no GitHub (louvores.json).',
@@ -1706,6 +1712,13 @@ export default function PostBuilderStudio() {
             catalogSessions={catalogSessions}
             crmData={crmData}
             onSaveCatalogList={persistCatalogList}
+            hasPendingGithubSync={hasPendingGithubSync}
+            pendingChangesCount={pendingChangesCount}
+            isSyncingGithub={isSyncingGithub}
+            githubSyncNotice={githubSyncNotice}
+            onRegisterToGithub={handleSyncToGithub}
+            onDismissGithubNotice={() => setGithubSyncNotice(null)}
+            onExportJson={handleExportBackupJson}
           />
         )}
 
@@ -3469,83 +3482,6 @@ export default function PostBuilderStudio() {
           </div>
         )}
       </main>
-
-      {/* POPUP FLUTUANTE PERSISTENTE PARA ATUALIZAÇÃO DIRETA NO GITHUB */}
-      {(hasPendingGithubSync || githubSyncNotice) && (
-        <div className="fixed bottom-4 left-4 right-4 lg:left-24 xl:left-64 z-50 flex justify-center pointer-events-none">
-          <div className="pointer-events-auto w-full max-w-2xl rounded-2xl bg-[#16161B]/95 backdrop-blur-xl border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.65)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-              <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                  githubSyncNotice?.kind === 'success'
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : githubSyncNotice?.kind === 'error' ||
-                      githubSyncNotice?.kind === 'needs-token'
-                    ? 'bg-amber-500/20 text-amber-300'
-                    : 'bg-[#E85D24]/20 text-[#FF8A5B]'
-                }`}
-              >
-                <CloudUpload className="w-4 h-4" />
-              </div>
-
-              <div className="min-w-0">
-                <p className="font-sans text-[13px] font-bold text-white leading-tight">
-                  {githubSyncNotice
-                    ? githubSyncNotice.kind === 'success'
-                      ? 'Sincronizado com o GitHub'
-                      : 'Atenção na atualização'
-                    : 'Alterações pendentes no catálogo'}
-                </p>
-                <p className="font-sans text-[11.5px] text-white/65 truncate mt-0.5">
-                  {githubSyncNotice
-                    ? githubSyncNotice.text
-                    : `Deseja atualizar agora todas as informações (${catalogSessions.length} louvores) no GitHub?`}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0 justify-end">
-              <button
-                type="button"
-                onClick={handleExportBackupJson}
-                title="Baixar arquivo louvores.json"
-                className="h-9 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/75 hover:text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <FileJson className="w-3.5 h-3.5 text-[#8CA6FF]" />
-                <span>Salvar .json</span>
-              </button>
-
-              {hasPendingGithubSync && (
-                <button
-                  type="button"
-                  disabled={isSyncingGithub}
-                  onClick={() => void handleSyncToGithub()}
-                  className="h-9 px-4 rounded-full bg-[#E85D24] hover:bg-[#D94E18] disabled:opacity-60 text-white text-[12px] font-bold inline-flex items-center gap-1.5 shadow-md cursor-pointer"
-                >
-                  <CloudUpload className="w-3.5 h-3.5" />
-                  <span>
-                    {isSyncingGithub
-                      ? 'Enviando...'
-                      : 'Atualizar no sistema'}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setHasPendingGithubSync(false);
-                  setGithubSyncNotice(null);
-                }}
-                aria-label="Dispensar aviso"
-                className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-white/60 hover:text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

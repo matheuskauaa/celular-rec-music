@@ -17,7 +17,6 @@ import {
   Scissors,
   Trash2,
   Check,
-  Upload,
   Maximize2,
   RotateCcw,
 } from 'lucide-react';
@@ -30,7 +29,6 @@ export interface SplitTrackBoundary {
 
 interface WaveformSplitEditorProps {
   audioUrl: string;
-  initialFile?: File | null;
   initialDurationSec?: number;
   initialSplitPointsSec?: number[];
   onDone: (result: {
@@ -38,7 +36,6 @@ interface WaveformSplitEditorProps {
     boundaries: SplitTrackBoundary[];
     splitPointsSec: number[];
   }) => void;
-  onCancel?: () => void;
 }
 
 function buildFallbackPeaks(totalBars = 900): number[] {
@@ -54,26 +51,43 @@ function buildFallbackPeaks(totalBars = 900): number[] {
   return out;
 }
 
-async function decodePeaksFromSource(
-  source: File | string,
-  targetBars = 1400
+async function fetchAudioBufferWithCorsFallback(sourceUrl: string): Promise<ArrayBuffer> {
+  // 1. Try direct fetch (works for CORS-enabled hosts or same-origin /audio/* paths)
+  try {
+    const directRes = await fetch(sourceUrl, { mode: 'cors' });
+    if (directRes.ok) {
+      return await directRes.arrayBuffer();
+    }
+  } catch {
+    // Fall back to authenticated same-origin transient proxy when remote host blocks CORS
+  }
+
+  if (sourceUrl.startsWith('http://') || sourceUrl.startsWith('https://')) {
+    const proxyRes = await fetch(
+      `/api/audio-wave-proxy?url=${encodeURIComponent(sourceUrl)}`,
+      { cache: 'no-store' }
+    );
+    if (!proxyRes.ok) {
+      throw new Error('Proxy audio fetch failed');
+    }
+    return await proxyRes.arrayBuffer();
+  }
+
+  throw new Error('Audio fetch failed');
+}
+
+async function decodePeaksFromUrl(
+  sourceUrl: string,
+  targetBars = 1600
 ): Promise<{ peaks: number[]; durationSec: number } | null> {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || !sourceUrl.trim()) return null;
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext })
       .webkitAudioContext;
   if (!AudioCtx) return null;
 
-  let arrayBuffer: ArrayBuffer;
-  if (source instanceof File) {
-    arrayBuffer = await source.arrayBuffer();
-  } else {
-    const res = await fetch(source, { mode: 'cors' });
-    if (!res.ok) throw new Error('Audio fetch blocked');
-    arrayBuffer = await res.arrayBuffer();
-  }
-
+  const arrayBuffer = await fetchAudioBufferWithCorsFallback(sourceUrl.trim());
   const ctx = new AudioCtx();
   try {
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
@@ -116,7 +130,6 @@ async function decodePeaksFromSource(
 
 export default function WaveformSplitEditor({
   audioUrl,
-  initialFile = null,
   initialDurationSec = 0,
   initialSplitPointsSec = [],
   onDone,
@@ -124,13 +137,7 @@ export default function WaveformSplitEditor({
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const containerWrapRef = useRef<HTMLDivElement>(null);
 
-  const [tempFile, setTempFile] = useState<File | null>(initialFile);
-  const [tempObjectUrl, setTempObjectUrl] = useState<string>(() =>
-    initialFile && typeof URL !== 'undefined' ? URL.createObjectURL(initialFile) : ''
-  );
-  const tempObjectUrlRef = useRef<string>(tempObjectUrl);
   const [peaks, setPeaks] = useState<number[]>(() => buildFallbackPeaks(900));
   const [isFallbackWaveform, setIsFallbackWaveform] = useState(true);
   const [isDecoding, setIsDecoding] = useState(false);
@@ -152,42 +159,12 @@ export default function WaveformSplitEditor({
   const [draggingMarkerIdx, setDraggingMarkerIdx] = useState<number | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number>(760);
 
-  const handleSelectTempFile = useCallback((nextFile: File | null) => {
-    if (tempObjectUrlRef.current) {
-      URL.revokeObjectURL(tempObjectUrlRef.current);
-      tempObjectUrlRef.current = '';
-    }
-    setTempFile(nextFile);
-    if (nextFile && typeof URL !== 'undefined') {
-      const nextUrl = URL.createObjectURL(nextFile);
-      tempObjectUrlRef.current = nextUrl;
-      setTempObjectUrl(nextUrl);
-    } else {
-      setTempObjectUrl('');
-    }
-  }, []);
+  const effectiveSrc = audioUrl.trim();
 
-  useEffect(() => {
-    return () => {
-      if (tempObjectUrlRef.current) {
-        URL.revokeObjectURL(tempObjectUrlRef.current);
-        tempObjectUrlRef.current = '';
-      }
-    };
-  }, []);
-
-  const effectiveSrc = tempObjectUrl || audioUrl.trim();
-
-  // Decode high-resolution waveform purely in RAM
+  // Decode high-resolution waveform strictly from the entered URL in RAM and discard afterwards
   useEffect(() => {
     let cancelled = false;
-    const source: File | string | null = tempFile
-      ? tempFile
-      : audioUrl.trim()
-        ? audioUrl.trim()
-        : null;
-
-    if (!source) return;
+    if (!effectiveSrc) return;
 
     void (async () => {
       await Promise.resolve();
@@ -196,7 +173,7 @@ export default function WaveformSplitEditor({
       setDecodeNotice(null);
 
       try {
-        const res = await decodePeaksFromSource(source, 1600);
+        const res = await decodePeaksFromUrl(effectiveSrc, 1600);
         if (cancelled || !res) return;
         setPeaks(res.peaks);
         setDurationSec(res.durationSec);
@@ -204,11 +181,9 @@ export default function WaveformSplitEditor({
       } catch {
         if (cancelled) return;
         setIsFallbackWaveform(true);
-        if (!(source instanceof File)) {
-          setDecodeNotice(
-            'Este servidor de áudio bloqueia leitura direta de ondas (CORS). Você pode reproduzir e marcar pelo tempo abaixo, ou carregar o arquivo local apenas na memória para visualizar a onda exata.'
-          );
-        }
+        setDecodeNotice(
+          'Não foi possível ler os picos diretamente deste link; o player continua funcionando normalmente para você marcar os tempos exatos.'
+        );
       } finally {
         if (!cancelled) {
           setIsDecoding(false);
@@ -219,7 +194,7 @@ export default function WaveformSplitEditor({
     return () => {
       cancelled = true;
     };
-  }, [audioUrl, tempFile]);
+  }, [effectiveSrc]);
 
   // Measure viewport width for responsive canvas zoom
   useEffect(() => {
@@ -237,7 +212,7 @@ export default function WaveformSplitEditor({
   const safeDuration = Math.max(1, durationSec || 60);
   const timelineWidth = Math.round(viewportWidth * zoom);
 
-  // Clean up play state cleanly on unmount
+  // Stop playback and release references cleanly on unmount
   useEffect(() => {
     const audio = audioRef.current;
     return () => {
@@ -309,7 +284,7 @@ export default function WaveformSplitEditor({
     [currentTime, safeDuration, viewportWidth]
   );
 
-  // Keyboard shortcuts for Zoom (+/-/Arrows), Drop Split Bar (B/M/Enter), Play/Pause (Space)
+  // Keyboard shortcuts: Space Play/Pause, +/=/- Zoom, B/M/Enter Drop Bar, Left/Right ±5s
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -318,11 +293,7 @@ export default function WaveformSplitEditor({
       if (e.code === 'Space') {
         e.preventDefault();
         togglePlay();
-      } else if (
-        e.key === '+' ||
-        e.key === '=' ||
-        e.key === 'ArrowUp'
-      ) {
+      } else if (e.key === '+' || e.key === '=' || e.key === 'ArrowUp') {
         e.preventDefault();
         adjustZoom(zoom >= 4 ? zoom + 2 : zoom * 1.5);
       } else if (e.key === '-' || e.key === '_' || e.key === 'ArrowDown') {
@@ -377,7 +348,6 @@ export default function WaveformSplitEditor({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, timelineWidth, height);
 
-    // Subtle vertical grid lines based on zoom level
     const stepSec =
       zoom >= 8 ? 5 : zoom >= 4 ? 10 : zoom >= 2 ? 15 : safeDuration > 480 ? 60 : 30;
     ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -399,7 +369,6 @@ export default function WaveformSplitEditor({
       }
     }
 
-    // Center baseline
     const waveTop = 26;
     const waveHeight = height - waveTop - 10;
     const midY = waveTop + waveHeight / 2;
@@ -410,7 +379,6 @@ export default function WaveformSplitEditor({
     ctx.lineTo(timelineWidth, midY);
     ctx.stroke();
 
-    // Draw symmetric waveform bars
     const totalBars = peaks.length;
     const barSlot = timelineWidth / totalBars;
     const barWidth = Math.max(1.5, Math.min(4, barSlot * 0.68));
@@ -490,7 +458,8 @@ export default function WaveformSplitEditor({
       audioRef.current.pause();
     }
     setIsPlaying(false);
-    // Clean temporary file from local component memory after emitting timestamps
+    // Discard transient decoded waveform peaks right after handing back timestamps
+    setPeaks([]);
     onDone({
       durationSec: safeDuration,
       boundaries: segmentBoundaries,
@@ -499,7 +468,7 @@ export default function WaveformSplitEditor({
   };
 
   return (
-    <div ref={containerWrapRef} className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <audio
         ref={audioRef}
         src={effectiveSrc || undefined}
@@ -516,37 +485,26 @@ export default function WaveformSplitEditor({
         onEnded={() => setIsPlaying(false)}
       />
 
-      {/* Barra Superior: Status da onda + Botão de carregar áudio local APENAS na memória */}
-      <div className="rounded-2xl bg-[#111216] border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+      {/* Status da leitura automática de ondas a partir do link */}
+      <div className="rounded-2xl bg-[#111216] border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5 min-w-0">
           <span className="font-condensed text-[11px] uppercase tracking-widest text-[#FF8A5B] font-bold">
-            Divisor Visual de Ondas • Somente na Memória
+            Ondas Geradas do Link • Temporário
           </span>
           <p className="text-[12px] text-white/60">
             {isDecoding
-              ? 'Decodificando forma de onda precisa em memória...'
-              : tempFile
-                ? `Onda real carregada (${tempFile.name}) — será descartada ao concluir.`
-                : isFallbackWaveform
-                  ? 'Modo guia ativo. Para ver os picos reais da onda, carregue o arquivo local (nunca é enviado).'
-                  : 'Onda sonora real carregada em memória.'}
+              ? 'Lendo o áudio do link e gerando as ondas na memória...'
+              : !isFallbackWaveform
+                ? 'Ondas reais carregadas a partir do link. Elas serão descartadas após concluir a divisão.'
+                : 'Reproduza o áudio abaixo para posicionar e arrastar as barras de divisão.'}
           </p>
         </div>
 
-        <label className="h-9 px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[12px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-          <Upload className="w-3.5 h-3.5 text-[#8CA6FF]" />
-          <span>{tempFile ? 'Trocar arquivo temporário' : 'Ler áudio local p/ onda'}</span>
-          <input
-            type="file"
-            accept="audio/*,.mp3,.m4a,.wav,.aac"
-            onChange={(e) => {
-              const f = e.target.files?.[0] || null;
-              if (f) handleSelectTempFile(f);
-              e.target.value = '';
-            }}
-            className="sr-only"
-          />
-        </label>
+        {isDecoding && (
+          <span className="px-3 py-1 rounded-full bg-[#E85D24]/20 text-[#FF8A5B] text-[11px] font-bold animate-pulse">
+            Gerando ondas...
+          </span>
+        )}
       </div>
 
       {decodeNotice && (
@@ -555,7 +513,7 @@ export default function WaveformSplitEditor({
         </div>
       )}
 
-      {/* Barra de Ferramentas: Zoom & Divisão Rápida (Touch + Desktop) */}
+      {/* Barra de Ferramentas: Zoom & Divisão Rápida */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-[#111216] border border-white/10 p-3">
         <div className="flex items-center gap-1.5">
           <button
@@ -642,7 +600,6 @@ export default function WaveformSplitEditor({
               seekTo(t);
             }}
           >
-            {/* Faixas coloridas suaves mostrando quantas músicas estão sendo geradas */}
             {segmentBoundaries.map((seg, idx) => {
               const leftPct = (seg.startSec / safeDuration) * 100;
               const widthPct = ((seg.endSec - seg.startSec) / safeDuration) * 100;
@@ -667,7 +624,6 @@ export default function WaveformSplitEditor({
               className="block cursor-crosshair"
             />
 
-            {/* Agulha do Player (Playhead) */}
             <div
               style={{ left: `${(currentTime / safeDuration) * 100}%` }}
               className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_10px_rgba(255,255,255,0.9)] pointer-events-none z-10"
@@ -675,7 +631,6 @@ export default function WaveformSplitEditor({
               <div className="w-2.5 h-2.5 -ml-[4px] rounded-full bg-white shadow" />
             </div>
 
-            {/* Barras Divisórias Arrastáveis (Desktop Mouse & Mobile Touch) */}
             {splitPoints.map((sec, idx) => {
               const leftPct = (sec / safeDuration) * 100;
               const isSelected = selectedMarkerIdx === idx;
@@ -712,7 +667,6 @@ export default function WaveformSplitEditor({
           </div>
         </div>
 
-        {/* Atalhos discretos para PC + chips de barras para ajuste rápido no celular */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/50 px-1">
           <span className="hidden md:inline">
             Atalhos: <strong className="text-white/80">Espaço</strong> Tocar ·{' '}
@@ -731,7 +685,6 @@ export default function WaveformSplitEditor({
         </div>
       </div>
 
-      {/* Lista Compacta das Divisões (para excluir ou saltar fácil no celular) */}
       {splitPoints.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {splitPoints.map((sec, idx) => (
@@ -766,7 +719,7 @@ export default function WaveformSplitEditor({
         </div>
       )}
 
-      {/* Player Minimalista (Mínimo de botões para audição rápida) */}
+      {/* Player Minimalista */}
       <div className="rounded-2xl bg-[#16161B] border border-white/10 px-4 py-3 flex items-center justify-between gap-3">
         <span className="font-mono text-[13px] font-bold text-[#FF8A5B] tabular-nums w-14">
           {formatTime(currentTime)}
@@ -810,7 +763,7 @@ export default function WaveformSplitEditor({
         </span>
       </div>
 
-      {/* Botão Concluído abaixo das ondas */}
+      {/* Botão Concluído */}
       <button
         type="button"
         onClick={handleComplete}
