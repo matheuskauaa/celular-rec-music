@@ -13,6 +13,7 @@ import {
 import {
   WorshipSession,
   formatTime,
+  resolveSessionDurationSec,
   computeRelativeDateLabel,
 } from '@/lib/worship-data';
 import { generateStandaloneWorshipHtml } from '@/lib/html-generator';
@@ -125,7 +126,7 @@ export default function PostsDirectory({ initialPosts }: PostsDirectoryProps) {
                       {post.isExample ? ' · Modelo Exemplo' : ''}
                     </span>
                     <span className="text-on-surface-variant tabular-nums font-semibold">
-                      {formatTime(post.defaultDurationSec)}
+                      {formatTime(resolveSessionDurationSec(post))}
                     </span>
                   </div>
 

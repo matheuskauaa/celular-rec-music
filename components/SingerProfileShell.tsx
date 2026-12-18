@@ -246,10 +246,15 @@ export default function SingerProfileShell({
           <button
             type="button"
             onClick={() => {
-              if (typeof window !== 'undefined' && window.history.length > 1) {
+              if (
+                typeof window !== 'undefined' &&
+                window.history.length > 1 &&
+                (!document.referrer ||
+                  document.referrer.startsWith(window.location.origin))
+              ) {
                 router.back();
               } else {
-                router.push('/busca');
+                router.push('/');
               }
             }}
             aria-label="Voltar"

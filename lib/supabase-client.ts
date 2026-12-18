@@ -277,18 +277,6 @@ export function useSupabaseAccount(options?: { deferSyncMs?: number }) {
         ) {
           saveLocalDeviceName(data.profile.device_name);
         }
-      } else if (data.configured) {
-        // Ensure device profile exists in Supabase
-        void fetch('/api/device/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'ensure',
-            deviceId: id,
-            deviceName: readLocalDeviceName(),
-            deviceType: detectDeviceTypeLabel(),
-          }),
-        });
       }
 
       if (Array.isArray(data.favorites) && data.favorites.length > 0) {

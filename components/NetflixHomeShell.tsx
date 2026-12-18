@@ -26,6 +26,7 @@ import {
   GLOBAL_THEME_STORAGE_KEY,
   GLOBAL_THEME_CHANGE_EVENT,
   formatTime,
+  resolveSessionDurationSec,
   computeRelativeDateLabel,
   isWithinLastWeek,
   classifyWorshipStyle,
@@ -43,8 +44,10 @@ import {
 import { useGlobalPlayer } from './GlobalPlayerProvider';
 import {
   AppTopHeader,
+  CHURCH_LOGO_URL,
   WorshipTitleParts,
   WorshipTitleText,
+  getSizedImageUrl,
   useLongPressWorship,
 } from './WorshipUIHelpers';
 
@@ -84,47 +87,72 @@ interface SingerCoverImageProps {
 function SingerCoverImage({
   src,
   alt,
-  singerName,
   className = 'w-full h-full object-cover',
   imgStyle,
   priority = false,
   onAspectDetected,
 }: SingerCoverImageProps) {
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const showFallback = !src || failedSrc === src;
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [inView, setInView] = useState(priority);
 
-  if (showFallback) {
-    const initials = singerName
-      .split(' ')
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase() || '')
-      .join('');
+  useEffect(() => {
+    if (priority || inView) return;
+    const el = imgRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '160px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [priority, inView]);
+
+  const sizedSrc = getSizedImageUrl(src, priority ? 'full' : 'card');
+  const showFallback = !sizedSrc || failedSrc === sizedSrc;
+
+  if (showFallback && logoFailed) {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#2B201B] via-[#1C1613] to-[#39160A] flex flex-col items-center justify-center gap-2 text-[#F5F1ED]/85 select-none">
+      <div className="w-full h-full bg-gradient-to-br from-[#2B201B] via-[#1C1613] to-[#39160A] flex items-center justify-center select-none">
         <Disc3 className="w-8 h-8 text-[#E85D24]" />
-        {initials && (
-          <span className="font-display text-lg tracking-wider text-[#F5F1ED]/70">
-            {initials}
-          </span>
-        )}
       </div>
     );
   }
 
+  const effectiveSrc = showFallback
+    ? CHURCH_LOGO_URL
+    : inView
+    ? sizedSrc
+    : CHURCH_LOGO_URL;
+
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={src}
+      ref={imgRef}
+      src={effectiveSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       loading={priority ? 'eager' : 'lazy'}
       decoding="async"
-      style={imgStyle}
+      fetchPriority={priority ? 'high' : 'low'}
+      style={showFallback || !inView ? { objectPosition: '50% 50%' } : imgStyle}
       onLoad={(e) => {
-        if (!onAspectDetected) return;
+        if (showFallback || !inView) return;
         const { naturalWidth, naturalHeight } = e.currentTarget;
-        if (!naturalWidth || !naturalHeight) return;
+        if (!naturalWidth || !naturalHeight) {
+          setFailedSrc(sizedSrc);
+          return;
+        }
+        if (!onAspectDetected) return;
         const ratio = naturalWidth / naturalHeight;
         if (ratio > 1.2) {
           onAspectDetected('landscape');
@@ -134,7 +162,10 @@ function SingerCoverImage({
           onAspectDetected('portrait');
         }
       }}
-      onError={() => setFailedSrc(src || '')}
+      onError={() => {
+        if (showFallback) setLogoFailed(true);
+        else setFailedSrc(sizedSrc);
+      }}
       className={className}
     />
   );
@@ -327,7 +358,7 @@ function HeroSpotlight({
                   ·
                 </span>
                 <span className="tabular-nums text-white/85">
-                  {formatTime(session.defaultDurationSec)}
+                  {formatTime(resolveSessionDurationSec(session))}
                 </span>
               </div>
 
@@ -466,7 +497,7 @@ function HeroSpotlight({
                       ·
                     </span>
                     <span className="tabular-nums">
-                      {formatTime(session.defaultDurationSec)}
+                      {formatTime(resolveSessionDurationSec(session))}
                     </span>
                   </div>
 
@@ -661,7 +692,7 @@ function WorshipCoverCard({
             <span className="truncate">{relativeLabel || session.recordedDate}</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums shrink-0">
-              {formatTime(session.defaultDurationSec)}
+              {formatTime(resolveSessionDurationSec(session))}
             </span>
           </div>
         </div>
@@ -810,7 +841,7 @@ function OtherWorshipRow({
       <div className="flex items-center gap-3 shrink-0">
         <span className="hidden sm:inline-flex items-center gap-1 font-condensed text-[12px] text-on-surface-variant dark:text-[#A69D95] tabular-nums">
           <Clock className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
-          {formatTime(session.defaultDurationSec)}
+          {formatTime(resolveSessionDurationSec(session))}
         </span>
         <div className="w-10 h-10 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] flex items-center justify-center text-on-surface dark:text-[#F5F1ED] group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white group-hover:border-transparent transition-colors">
           <ChevronRight className="w-4 h-4" />

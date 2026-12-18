@@ -51,10 +51,19 @@ import {
   setQueueOrderPreserveCurrent,
 } from '@/lib/shuffle-queue';
 import {
+  QUALIFIED_LISTEN_SECONDS,
+  filterItemsByPreferredSingers,
   isNearEndCompleted,
   normalizeListeningPosition,
+  readLocalListenStats,
   upsertLocalListeningProgress,
 } from '@/lib/listening-store';
+import FirstVisitOnboardingModal from './FirstVisitOnboardingModal';
+import {
+  applyPerfModeToDocument,
+  resolveEffectivePerfMode,
+  subscribePerformanceChange,
+} from '@/lib/performance-mode';
 import {
   syncCloudListeningProgress,
   toggleCloudFavorite,
@@ -138,8 +147,10 @@ interface GlobalPlayerContextValue {
   moveQueue: (slug: string, direction: -1 | 1) => void;
   reorderQueueSlugs: (orderedSlugs: string[]) => void;
   removeQueue: (slug: string) => void;
+  startRadio: () => void;
   openWorshipContextMenu: (session: WorshipSession) => void;
   openChurchModal: () => void;
+  openPreferencesModal: () => void;
   showToast: (msg: string) => void;
 }
 
@@ -182,6 +193,9 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     null
   );
   const [churchModalOpen, setChurchModalOpen] = useState(false);
+  const [preferencesModalOpen, setPreferencesModalOpen] = useState(false);
+  const [radioTuningLabel, setRadioTuningLabel] = useState<string | null>(null);
+  const radioTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { deviceId, favorites, refresh: refreshAccount } = useSupabaseAccount({
     deferSyncMs: 700,
@@ -221,6 +235,21 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     isLoopingRef.current = isLooping;
   }, [isLooping]);
+
+  // Apply adaptive Lite / Ultra performance attribute silently
+  useEffect(() => {
+    const syncPerf = () => {
+      applyPerfModeToDocument(resolveEffectivePerfMode());
+    };
+    syncPerf();
+    return subscribePerformanceChange(syncPerf);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (radioTimerRef.current) clearTimeout(radioTimerRef.current);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -353,8 +382,14 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
       const now = Date.now();
       const pendingCloudSec = Math.floor(unsavedCloudListenSecRef.current);
+      const localStatsNow = readLocalListenStats();
+      const qualifiedForCloud =
+        localStatsNow.totalListenSeconds > QUALIFIED_LISTEN_SECONDS ||
+        pendingCloudSec > QUALIFIED_LISTEN_SECONDS ||
+        normalized.completed;
       const shouldFlushCloud =
         Boolean(deviceId) &&
+        qualifiedForCloud &&
         ((forceCloud &&
           (pendingCloudSec > 0 || pendingCloudPlayIncRef.current || pos >= 2)) ||
           now - lastCloudFlushAtRef.current >= 12000);
@@ -456,10 +491,17 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       const sameSlug = activeSlugRef.current === session.slug;
 
       if (catalogItems.length > 0) {
+        const eligible = filterItemsByPreferredSingers(catalogItems);
+        const queuePool = eligible.some((it) => it.slug === session.slug)
+          ? eligible
+          : [
+              ...eligible,
+              ...catalogItems.filter((it) => it.slug === session.slug),
+            ];
         if (opts.freshQueue) {
-          createFreshShuffleQueue(catalogItems, session.slug);
+          createFreshShuffleQueue(queuePool, session.slug);
         } else {
-          ensureShuffleQueueForCurrent(catalogItems, session.slug);
+          ensureShuffleQueueForCurrent(queuePool, session.slug);
         }
       }
 
@@ -833,10 +875,12 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const handleRandomNextOnEnd = useCallback(() => {
     const curSlug = activeSlugRef.current || '';
     if (catalogItems.length === 0) return;
-    const step = getQueueStepTarget(queueState, catalogItems, 1, curSlug);
+    const eligible = filterItemsByPreferredSingers(catalogItems);
+    const pool = eligible.length > 0 ? eligible : catalogItems;
+    const step = getQueueStepTarget(queueState, pool, 1, curSlug);
     const picked = step.target;
     if (!picked) return;
-    if (catalogItems.length <= 1 && picked.slug === curSlug) return;
+    if (pool.length <= 1 && picked.slug === curSlug) return;
 
     showToast(
       step.wrappedToStart
@@ -890,9 +934,58 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   const reshuffleQueue = useCallback(() => {
     if (catalogItems.length === 0) return;
-    createFreshShuffleQueue(catalogItems, activeSlugRef.current || catalogItems[0].slug);
+    const eligible = filterItemsByPreferredSingers(catalogItems);
+    const cur = activeSlugRef.current || '';
+    const pool =
+      cur && !eligible.some((it) => it.slug === cur)
+        ? [...eligible, ...catalogItems.filter((it) => it.slug === cur)]
+        : eligible;
+    createFreshShuffleQueue(pool, cur || pool[0].slug);
     showToast('Nova lista aleatória gerada');
   }, [catalogItems, showToast]);
+
+  const startRadio = useCallback(() => {
+    const runPick = (items: CatalogNavItem[]) => {
+      const eligible = filterItemsByPreferredSingers(items);
+      const pool = eligible.length > 0 ? eligible : items;
+      const chosen = pool[Math.floor(Math.random() * pool.length)];
+      if (!chosen) {
+        setRadioTuningLabel(null);
+        return;
+      }
+      createFreshShuffleQueue(pool, chosen.slug);
+      setRadioTuningLabel(chosen.title);
+      if (radioTimerRef.current) clearTimeout(radioTimerRef.current);
+      radioTimerRef.current = setTimeout(() => {
+        void fetchSessionAndPlay(chosen.slug, true);
+        router.push(`/p/${chosen.slug}?autoplay=1`);
+        window.setTimeout(() => setRadioTuningLabel(null), 260);
+      }, 780);
+    };
+
+    if (catalogItems.length === 0) {
+      setRadioTuningLabel('Sintonizando...');
+      fetch('/api/catalog', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { items?: CatalogNavItem[] } | null) => {
+          if (data && Array.isArray(data.items) && data.items.length > 0) {
+            setCatalogItems(data.items);
+            runPick(data.items);
+          } else {
+            setRadioTuningLabel(null);
+            showToast('Não foi possível sintonizar a rádio agora.');
+          }
+        })
+        .catch(() => {
+          setRadioTuningLabel(null);
+          showToast('Erro de conexão ao sintonizar a rádio.');
+        });
+      return;
+    }
+
+    setRadioTuningLabel('Sintonizando...');
+    runPick(catalogItems);
+  }, [catalogItems, fetchSessionAndPlay, router, showToast]);
 
   const moveQueue = useCallback(
     (slug: string, direction: -1 | 1) => {
@@ -965,6 +1058,21 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const openChurchModal = useCallback(() => {
     setChurchModalOpen(true);
   }, []);
+
+  const openPreferencesModal = useCallback(() => {
+    setPreferencesModalOpen(true);
+  }, []);
+
+  // Preload next worship cover image in active queue for instant transitions
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextUrl = nextStep.target?.imageUrl?.trim();
+    if (!nextUrl) return;
+    const img = new window.Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    img.src = nextUrl;
+  }, [nextStep.target?.imageUrl]);
 
   useEffect(() => {
     if (!contextMenuSession && !churchModalOpen) return;
@@ -1090,8 +1198,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       moveQueue,
       reorderQueueSlugs,
       removeQueue,
+      startRadio,
       openWorshipContextMenu,
       openChurchModal,
+      openPreferencesModal,
       showToast,
     }),
     [
@@ -1110,6 +1220,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       nextStep,
       nextTrack,
       openChurchModal,
+      openPreferencesModal,
       openWorshipContextMenu,
       orderedQueueItems,
       pausePlayback,
@@ -1130,6 +1241,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       setVolume,
       showToast,
       skipByTitle,
+      startRadio,
       syncRouteSession,
       toggleFavorite,
       toggleLoop,
@@ -1464,13 +1576,9 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                 ).map((tab) => {
                   const isActive = activeNavTab === tab.id;
                   const Icon = tab.Icon;
-                  return (
-                    <Link
-                      key={tab.id}
-                      href={tab.href}
-                      aria-current={isActive ? 'page' : undefined}
-                      className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors whitespace-nowrap"
-                    >
+
+                  const content = (
+                    <>
                       {isActive && (
                         <motion.span
                           layoutId="rec-nav-active-pill"
@@ -1499,6 +1607,35 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                       >
                         {tab.label}
                       </span>
+                    </>
+                  );
+
+                  if (tab.id === 'radio') {
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={startRadio}
+                        className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        {content}
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <Link
+                      key={tab.id}
+                      href={tab.href}
+                      onClick={() => {
+                        if (tab.id === 'busca') {
+                          window.dispatchEvent(new Event('rec-music-reset-search'));
+                        }
+                      }}
+                      aria-current={isActive ? 'page' : undefined}
+                      className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors whitespace-nowrap"
+                    >
+                      {content}
                     </Link>
                   );
                 })}
@@ -1702,6 +1839,51 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Radio Tuning Wave Transition Overlay */}
+      <AnimatePresence>
+        {radioTuningLabel && (
+          <motion.div
+            key="radio-tuning-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22 }}
+            className="fixed inset-0 z-[150] bg-[#0F0D0C]/92 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-white text-center"
+          >
+            <div className="relative flex items-center justify-center mb-6">
+              <span className="absolute w-28 h-28 rounded-full border border-[#E85D24]/40 animate-ping" />
+              <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-[#FF7A45] to-[#C2410C] flex items-center justify-center shadow-[0_18px_50px_-8px_rgba(232,93,36,0.7)]">
+                <Radio className="w-9 h-9 text-white" />
+              </div>
+            </div>
+
+            <span className="font-condensed text-[11px] uppercase tracking-[0.2em] text-[#FF8A5B] font-bold">
+              Rádio REC Music
+            </span>
+            <p className="font-display text-[26px] sm:text-[32px] uppercase tracking-wide mt-1 max-w-md [text-wrap:balance]">
+              {radioTuningLabel}
+            </p>
+
+            <div className="mt-5 h-9 flex items-end gap-1.5" aria-hidden="true">
+              {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+                <span
+                  key={idx}
+                  className="w-1.5 h-8 rounded-full bg-[#FF8A5B] animate-rec-radio-wave"
+                  style={{ animationDelay: `${idx * 0.09}s` }}
+                />
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* First-visit onboarding modal (name + preferred singers) */}
+      <FirstVisitOnboardingModal
+        catalogItems={catalogItems}
+        disabled={isAdminRoute}
+        forceOpen={preferencesModalOpen}
+        onClose={() => setPreferencesModalOpen(false)}
+      />
       </GlobalPlayerTimeContext.Provider>
     </GlobalPlayerContext.Provider>
   );

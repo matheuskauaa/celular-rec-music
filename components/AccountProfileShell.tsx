@@ -22,7 +22,9 @@ import {
   Pencil,
   Check,
   X,
-  UserRound,
+  SlidersHorizontal,
+  Download,
+  Gauge,
 } from 'lucide-react';
 import {
   WorshipSession,
@@ -37,9 +39,16 @@ import {
   subscribeListeningChanges,
   formatListeningDuration,
   normalizeListeningPosition,
-  hasCompletedAccountNamePrompt,
   markAccountNamePromptDone,
+  resetLocalProfileAndPreferences,
 } from '@/lib/listening-store';
+import {
+  PerformancePref,
+  detectDevicePerfMode,
+  readPerformancePref,
+  savePerformancePref,
+  subscribePerformanceChange,
+} from '@/lib/performance-mode';
 import {
   useSupabaseAccount,
   toggleCloudFavorite,
@@ -326,6 +335,7 @@ export default function AccountProfileShell({
     playSession,
     primeSessionCache,
     openChurchModal,
+    openPreferencesModal,
     openWorshipContextMenu,
   } = useGlobalPlayer();
 
@@ -336,16 +346,17 @@ export default function AccountProfileShell({
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
-  const [firstNameInput, setFirstNameInput] = useState('');
-  const [savingFirstName, setSavingFirstName] = useState(false);
-  const [nameModalDismissed, setNameModalDismissed] = useState(false);
+  const [confirmDeleteProfile, setConfirmDeleteProfile] = useState(false);
 
-  const namePromptCompleted = useSyncExternalStore(
-    subscribeListeningChanges,
-    hasCompletedAccountNamePrompt,
-    () => true
+  const perfPref = useSyncExternalStore<PerformancePref>(
+    subscribePerformanceChange,
+    readPerformancePref,
+    () => 'auto'
   );
-  const showFirstVisitNameModal = !namePromptCompleted && !nameModalDismissed;
+  const detectedMode = useMemo(() => {
+    if (typeof window === 'undefined') return 'ultra';
+    return detectDevicePerfMode();
+  }, []);
 
   const getThemeSnapshot = useCallback((): PlayerThemeMode => {
     try {
@@ -542,23 +553,6 @@ export default function AccountProfileShell({
     await refresh();
     setSavingName(false);
     setEditingName(false);
-  };
-
-  const handleSaveFirstVisitName = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = firstNameInput.trim();
-    if (!clean) return;
-    setSavingFirstName(true);
-    await renameDeviceProfile(clean);
-    markAccountNamePromptDone();
-    setNameModalDismissed(true);
-    await refresh();
-    setSavingFirstName(false);
-  };
-
-  const handleDismissFirstVisitName = () => {
-    markAccountNamePromptDone();
-    setNameModalDismissed(true);
   };
 
   const handleRemoveFavorite = async (slug: string) => {
@@ -825,73 +819,137 @@ export default function AccountProfileShell({
             </div>
           )}
         </section>
-      </main>
 
-      {showFirstVisitNameModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="first-visit-name-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] shadow-2xl p-6 relative">
-            <button
-              type="button"
-              onClick={handleDismissFirstVisitName}
-              aria-label="Fechar"
-              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-surface-container-low dark:bg-[#221D1A] text-on-surface-variant dark:text-[#A69D95] hover:text-on-surface dark:hover:text-[#F5F1ED] flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+        {/* CONFIGURAÇÕES DO APLICATIVO */}
+        <section className="flex flex-col gap-3.5">
+          <div>
+            <h2 className="font-display text-[22px] tracking-wide uppercase text-on-surface dark:text-[#F5F1ED]">
+              Configurações
+            </h2>
+            <p className="font-sans text-[12.5px] text-on-surface-variant dark:text-[#A69D95]">
+              Personalize cantores, desempenho e aplicativo neste aparelho
+            </p>
+          </div>
 
-            <div className="w-12 h-12 rounded-2xl bg-secondary/10 dark:bg-[#D94E18]/15 border border-secondary/30 dark:border-[#E85D24]/40 flex items-center justify-center mb-4">
-              <UserRound className="w-6 h-6 text-secondary dark:text-[#E85D24]" />
+          <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] divide-y divide-outline/40 dark:divide-[#2C2622] overflow-hidden">
+            {/* Preferências de cantores */}
+            <div className="p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-sans text-[14px] font-semibold text-on-surface dark:text-[#F5F1ED] flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
+                  <span>Preferências de cantores</span>
+                </p>
+                <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] mt-0.5">
+                  Escolha quem aparece na rádio e na reprodução automática
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openPreferencesModal}
+                className="h-9 px-3.5 rounded-xl bg-surface-container-low dark:bg-[#221D1A] border border-outline/60 dark:border-[#2C2622] text-[12px] font-semibold text-on-surface dark:text-[#F5F1ED] hover:border-secondary transition-colors cursor-pointer shrink-0"
+              >
+                Editar
+              </button>
             </div>
 
-            <h2
-              id="first-visit-name-title"
-              className="font-display text-[24px] leading-tight tracking-wide uppercase text-on-surface dark:text-[#F5F1ED]"
-            >
-              Como você se chama?
-            </h2>
-            <p className="font-sans text-[13.5px] text-on-surface-variant dark:text-[#A69D95] mt-1.5 leading-relaxed">
-              Adicione seu nome para personalizar o seu perfil e manter seus louvores favoritados organizados.
-            </p>
+            {/* Modo de performance (único lugar onde aparece) */}
+            <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-sans text-[14px] font-semibold text-on-surface dark:text-[#F5F1ED] flex items-center gap-2">
+                  <Gauge className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
+                  <span>Performance</span>
+                </p>
+                <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] mt-0.5">
+                  Modo detectado neste aparelho:{' '}
+                  <strong className="uppercase">{detectedMode}</strong>
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 shrink-0">
+                {(
+                  [
+                    { id: 'auto', label: 'Automático' },
+                    { id: 'lite', label: 'Lite' },
+                    { id: 'ultra', label: 'Ultra' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => savePerformancePref(opt.id)}
+                    className={`h-9 px-3 rounded-xl text-[12px] font-semibold border transition-colors cursor-pointer ${
+                      perfPref === opt.id
+                        ? 'bg-secondary dark:bg-[#D94E18] border-secondary dark:border-[#D94E18] text-white'
+                        : 'bg-surface-container-low dark:bg-[#221D1A] border-outline/60 dark:border-[#2C2622] text-on-surface-variant dark:text-[#A69D95] hover:text-on-surface dark:hover:text-[#F5F1ED]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-            <form
-              onSubmit={(e) => void handleSaveFirstVisitName(e)}
-              className="mt-5 flex flex-col gap-3"
+            {/* Baixar app Android */}
+            <Link
+              href="/baixar"
+              className="p-4 flex items-center justify-between gap-3 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A]/70 transition-colors"
             >
-              <input
-                type="text"
-                value={firstNameInput}
-                onChange={(e) => setFirstNameInput(e.target.value)}
-                placeholder="Digite seu nome"
-                maxLength={60}
-                autoFocus
-                className="w-full h-11 px-3.5 rounded-xl bg-surface-container-low dark:bg-[#12100E] border border-outline/70 dark:border-[#2C2622] focus:border-secondary dark:focus:border-[#E85D24] text-[14.5px] font-medium text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/60 dark:placeholder:text-[#A69D95]/50 focus:outline-none"
-              />
+              <div className="min-w-0">
+                <p className="font-sans text-[14px] font-semibold text-on-surface dark:text-[#F5F1ED] flex items-center gap-2">
+                  <Download className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
+                  <span>Instalar app Android (.apk)</span>
+                </p>
+                <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] mt-0.5">
+                  Passo a passo simples para instalar no celular
+                </p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-on-surface-variant dark:text-[#A69D95] shrink-0" />
+            </Link>
 
-              <div className="flex items-center gap-2.5 pt-1">
-                <button
-                  type="submit"
-                  disabled={savingFirstName || !firstNameInput.trim()}
-                  className="flex-1 h-11 rounded-xl bg-secondary dark:bg-[#D94E18] text-white font-sans text-[13.5px] font-bold hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
-                >
-                  {savingFirstName ? 'Salvando...' : 'Adicionar ao perfil'}
-                </button>
+            {/* Excluir perfil */}
+            <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-sans text-[14px] font-semibold text-red-600 dark:text-red-400 flex items-center gap-2">
+                  <Trash2 className="w-4 h-4" />
+                  <span>Excluir perfil</span>
+                </p>
+                <p className="font-sans text-[12px] text-on-surface-variant dark:text-[#A69D95] mt-0.5">
+                  Remove seu nome, histórico, favoritos e preferências deste aparelho
+                </p>
+              </div>
+
+              {confirmDeleteProfile ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetLocalProfileAndPreferences();
+                      window.location.href = '/';
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[12px] font-bold cursor-pointer"
+                  >
+                    Confirmar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteProfile(false)}
+                    className="h-9 px-3 rounded-xl bg-surface-container-low dark:bg-[#221D1A] text-on-surface-variant dark:text-[#A69D95] text-[12px] font-semibold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={handleDismissFirstVisitName}
-                  className="h-11 px-4 rounded-xl bg-surface-container-low dark:bg-[#221D1A] text-on-surface-variant dark:text-[#A69D95] font-sans text-[13px] font-semibold hover:text-on-surface dark:hover:text-[#F5F1ED] transition-colors cursor-pointer"
+                  onClick={() => setConfirmDeleteProfile(true)}
+                  className="h-9 px-3.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-red-600 dark:text-red-400 text-[12px] font-semibold cursor-pointer shrink-0"
                 >
-                  Agora não
+                  Excluir perfil
                 </button>
-              </div>
-            </form>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        </section>
+      </main>
     </div>
   );
 }

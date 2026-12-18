@@ -621,36 +621,14 @@ export function generateStandaloneWorshipHtml(
       const targetStart = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
       const diffDays = Math.round((todayStart - targetStart) / 86400000);
 
-      let hash = 0;
-      for (let i = 0; i < slugSeed.length; i++) {
-        hash = (hash * 31 + slugSeed.charCodeAt(i)) >>> 0;
-      }
-      function pick(arr) { return arr[hash % arr.length]; }
-
       let text = '';
       if (diffDays === 0) {
-        text = pick(['Gravado hoje', 'Culto de hoje', 'Publicado hoje', 'Ministração de hoje']);
+        text = 'Gravado há 0 dias';
       } else if (diffDays < 0) {
         const abs = Math.abs(diffDays);
-        if (abs === 1) text = pick(['Agendado para amanhã', 'Culto amanhã', 'Transmissão amanhã']);
-        else if (abs < 7) text = pick(['Em ' + abs + ' dias', 'Daqui a ' + abs + ' dias']);
-        else if (abs < 30) { const w = Math.max(1, Math.floor(abs / 7)); text = 'Daqui a ' + w + ' ' + (w === 1 ? 'semana' : 'semanas'); }
-        else { const m = Math.max(1, Math.round(abs / 30)); text = 'Daqui a ' + m + ' ' + (m === 1 ? 'mês' : 'meses'); }
-      } else if (diffDays === 1) {
-        text = pick(['Gravado ontem', 'Culto de ontem', 'Ontem', 'Publicado ontem']);
-      } else if (diffDays === 7) {
-        text = pick(['Gravado há 1 semana', 'Há 1 semana', 'Culto há 7 dias']);
-      } else if (diffDays < 14) {
-        text = pick(['Gravado há ' + diffDays + ' dias', 'Há ' + diffDays + ' dias', 'Culto há ' + diffDays + ' dias', 'Publicado há ' + diffDays + ' dias']);
-      } else if (diffDays < 30) {
-        const w = Math.floor(diffDays / 7);
-        text = pick(['Gravado há ' + w + ' ' + (w === 1 ? 'semana' : 'semanas'), 'Há ' + w + ' ' + (w === 1 ? 'semana' : 'semanas'), 'Culto há ' + w + ' ' + (w === 1 ? 'semana' : 'semanas')]);
-      } else if (diffDays < 365) {
-        const m = Math.max(1, Math.floor(diffDays / 30));
-        text = pick(['Gravado há ' + m + ' ' + (m === 1 ? 'mês' : 'meses'), 'Há ' + m + ' ' + (m === 1 ? 'mês' : 'meses'), 'Publicado há ' + m + ' ' + (m === 1 ? 'mês' : 'meses')]);
+        text = 'Gravado em ' + abs + ' ' + (abs === 1 ? 'dia' : 'dias');
       } else {
-        const y = Math.max(1, Math.floor(diffDays / 365));
-        text = pick(['Gravado há ' + y + ' ' + (y === 1 ? 'ano' : 'anos'), 'Há ' + y + ' ' + (y === 1 ? 'ano' : 'anos'), 'Culto há ' + y + ' ' + (y === 1 ? 'ano' : 'anos')]);
+        text = 'Gravado há ' + diffDays + ' ' + (diffDays === 1 ? 'dia' : 'dias');
       }
       el.textContent = text;
     })();

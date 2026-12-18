@@ -91,3 +91,36 @@
   animation: rec-vinyl-spin 14s linear infinite;
   will-change: transform;
 }
+
+/* Adaptive Lite Mode: faster rendering on weak devices / Smart TVs / slow networks */
+html[data-perf-mode="lite"] .animate-rec-marquee,
+html[data-perf-mode="lite"] .animate-rec-vinyl {
+  animation: none !important;
+  will-change: auto !important;
+}
+
+html[data-perf-mode="lite"] * {
+  scroll-behavior: auto !important;
+}
+
+html[data-perf-mode="lite"] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+@keyframes rec-radio-wave {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-rec-radio-wave {
+  animation: rec-radio-wave 0.9s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+

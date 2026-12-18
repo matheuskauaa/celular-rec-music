@@ -4,6 +4,9 @@ export const FAVORITES_STORAGE_KEY = 'rec-music-favorites-v1';
 export const DEVICE_ID_STORAGE_KEY = 'rec-music-device-id-v1';
 export const DEVICE_NAME_STORAGE_KEY = 'rec-music-device-name-v1';
 export const ACCOUNT_NAME_PROMPT_DONE_KEY = 'rec-music-account-name-prompt-done-v1';
+export const ONBOARDING_V2_DONE_KEY = 'rec-music-onboarding-v2-done';
+export const PREFERRED_SINGERS_STORAGE_KEY = 'rec-music-preferred-singers-v1';
+export const QUALIFIED_LISTEN_SECONDS = 30;
 export const LISTENING_CHANGE_EVENT = 'rec-music-listening-change';
 
 export interface ContinueListeningEntry {
@@ -123,6 +126,98 @@ export function markAccountNamePromptDone(): void {
   } catch {
     // Ignore storage error
   }
+}
+
+export function normalizeSingerKey(name?: string): string {
+  return (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function readPreferredSingers(): string[] | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(PREFERRED_SINGERS_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    return Array.from(
+      new Set(
+        parsed
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => normalizeSingerKey(item))
+          .filter(Boolean)
+      )
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function savePreferredSingers(singers: string[]): string[] {
+  const normalized = Array.from(
+    new Set(singers.map((s) => normalizeSingerKey(s)).filter(Boolean))
+  );
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(
+        PREFERRED_SINGERS_STORAGE_KEY,
+        JSON.stringify(normalized)
+      );
+      window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return normalized;
+}
+
+export function hasCompletedOnboardingV2(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return (
+      localStorage.getItem(ONBOARDING_V2_DONE_KEY) === '1' &&
+      localStorage.getItem(PREFERRED_SINGERS_STORAGE_KEY) !== null
+    );
+  } catch {
+    return true;
+  }
+}
+
+export function markOnboardingV2Done(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(ONBOARDING_V2_DONE_KEY, '1');
+    localStorage.setItem(ACCOUNT_NAME_PROMPT_DONE_KEY, '1');
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function isSingerAllowedByPreferences(singerName?: string): boolean {
+  const prefs = readPreferredSingers();
+  if (prefs === null || prefs.length === 0) return true;
+  const key = normalizeSingerKey(singerName);
+  if (!key) return true;
+  return prefs.includes(key);
+}
+
+export function filterItemsByPreferredSingers<
+  T extends { singer?: string; ministry?: { name?: string } }
+>(items: T[]): T[] {
+  if (items.length === 0) return items;
+  const prefs = readPreferredSingers();
+  if (prefs === null || prefs.length === 0) return items;
+  const prefSet = new Set(prefs);
+  const filtered = items.filter((item) => {
+    const rawName = item.singer ?? item.ministry?.name ?? '';
+    const key = normalizeSingerKey(rawName);
+    return key ? prefSet.has(key) : true;
+  });
+  return filtered.length > 0 ? filtered : items;
 }
 
 export function readLocalFavorites(): LocalFavoriteEntry[] {
@@ -383,3 +478,31 @@ export function subscribeListeningChanges(callback: () => void): () => void {
     window.removeEventListener(LISTENING_CHANGE_EVENT, callback);
   };
 }
+
+export function resetLocalProfileAndPreferences(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('rec-music-')) {
+        // Keep admin mastering presets & performance override intact unless user edits them
+        if (key === 'rec-music-mastering-presets-v1') continue;
+        keysToRemove.push(key);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
+    sessionStorage.clear();
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    document.cookie = 'rec_device_id=; path=/; max-age=0; SameSite=Lax';
+  } catch {
+    // Ignore cookie errors
+  }
+  window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+}
+

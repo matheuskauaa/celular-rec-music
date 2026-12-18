@@ -29,6 +29,7 @@ import {
   GLOBAL_THEME_STORAGE_KEY,
   GLOBAL_THEME_CHANGE_EVENT,
   formatTime,
+  resolveSessionDurationSec,
   parseFlexibleDate,
   toIsoDateString,
   computeRelativeDateLabel,
@@ -262,6 +263,17 @@ export default function SearchExplorerShell({
     primeSessionCache(initialSessions);
   }, [initialSessions, primeSessionCache]);
 
+  useEffect(() => {
+    const handleReset = () => {
+      setQuery('');
+      setActivePanel('overview');
+      setSelectedStyleBucket(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('rec-music-reset-search', handleReset);
+    return () => window.removeEventListener('rec-music-reset-search', handleReset);
+  }, []);
+
   const getThemeSnapshot = useCallback((): PlayerThemeMode => {
     try {
       const saved =
@@ -366,31 +378,85 @@ export default function SearchExplorerShell({
     [chronologicalDesc, playSession, router, toCatalogNavItem]
   );
 
-  // Full local deterministic search across title, lyrics, ministry, date, style, category
-  const searchResults = useMemo(() => {
+  // Prioritized search: 1º "Louvores" (exact title match first, then partial title, then metadata)
+  // 2º "Nas letras" (lyric-only matches with matched excerpt). Groups are never mixed.
+  const searchGroups = useMemo(() => {
     const normQuery = normalizeSearchText(query);
-    if (!normQuery) return [];
+    if (!normQuery) {
+      return {
+        titleResults: [] as { session: WorshipSession; rank: number }[],
+        lyricResults: [] as { session: WorshipSession; matchedLyricLine: string }[],
+        allSessions: [] as WorshipSession[],
+      };
+    }
     const tokens = normQuery.split(/\s+/).filter(Boolean);
 
-    return chronologicalDesc
-      .map((session) => {
-        const parsed = parseFlexibleDate(
-          session.recordedIsoDate || session.recordedDate || session.createdAt
-        );
-        const brDate = parsed
-          ? `${String(parsed.getDate()).padStart(2, '0')}/${String(
-              parsed.getMonth() + 1
-            ).padStart(2, '0')}/${parsed.getFullYear()}`
-          : '';
-        const monthYear = parsed
-          ? `${MONTH_NAMES_PT[parsed.getMonth()]} ${parsed.getFullYear()}`
-          : '';
+    const titleResults: { session: WorshipSession; rank: number }[] = [];
+    const lyricResults: { session: WorshipSession; matchedLyricLine: string }[] = [];
 
-        const allLyricsLines = session.tracks.flatMap((t) => t.lyrics || []);
-        const haystackParts = [
-          session.titleParts.join(' '),
-          session.tracks.map((t) => `${t.title} ${t.artist}`).join(' '),
-          allLyricsLines.join(' '),
+    for (const session of chronologicalDesc) {
+      const joinedTitleNorm = normalizeSearchText(session.titleParts.join(' '));
+      const titlePartsNorm = session.titleParts.map((p) => normalizeSearchText(p));
+      const trackTitlesNorm = session.tracks.map((t) => normalizeSearchText(t.title));
+
+      const exactTitleMatch =
+        joinedTitleNorm === normQuery ||
+        titlePartsNorm.some((p) => p === normQuery) ||
+        trackTitlesNorm.some((t) => t === normQuery);
+
+      const allTitlesHaystack = `${joinedTitleNorm} ${trackTitlesNorm.join(' ')}`;
+      const phraseInTitle = allTitlesHaystack.includes(normQuery);
+      const allTokensInTitle = tokens.every((tk) => allTitlesHaystack.includes(tk));
+
+      if (exactTitleMatch || phraseInTitle || allTokensInTitle) {
+        const rank = exactTitleMatch ? 0 : phraseInTitle ? 1 : 2;
+        titleResults.push({ session, rank });
+        continue;
+      }
+
+      const allLyricsLines = session.tracks.flatMap((t) => t.lyrics || []);
+      const lyricsNorm = normalizeSearchText(allLyricsLines.join(' '));
+      const matchesAllInLyrics = tokens.every((tk) => lyricsNorm.includes(tk));
+
+      if (matchesAllInLyrics) {
+        let matchedLyricLine = '';
+        for (const line of allLyricsLines) {
+          const normLine = normalizeSearchText(line);
+          if (normLine.includes(normQuery)) {
+            matchedLyricLine = line.trim();
+            break;
+          }
+        }
+        if (!matchedLyricLine) {
+          for (const line of allLyricsLines) {
+            const normLine = normalizeSearchText(line);
+            if (tokens.some((tk) => normLine.includes(tk))) {
+              matchedLyricLine = line.trim();
+              break;
+            }
+          }
+        }
+        if (matchedLyricLine) {
+          lyricResults.push({ session, matchedLyricLine });
+          continue;
+        }
+      }
+
+      const parsed = parseFlexibleDate(
+        session.recordedIsoDate || session.recordedDate || session.createdAt
+      );
+      const brDate = parsed
+        ? `${String(parsed.getDate()).padStart(2, '0')}/${String(
+            parsed.getMonth() + 1
+          ).padStart(2, '0')}/${parsed.getFullYear()}`
+        : '';
+      const monthYear = parsed
+        ? `${MONTH_NAMES_PT[parsed.getMonth()]} ${parsed.getFullYear()}`
+        : '';
+
+      const metaHaystack = normalizeSearchText(
+        [
+          session.tracks.map((t) => t.artist).join(' '),
           session.ministry?.name || '',
           session.ministry?.role || '',
           session.badgeLabel || '',
@@ -401,29 +467,21 @@ export default function SearchExplorerShell({
           brDate,
           monthYear,
           ...getBucketLabel(session, todayMidnightTs),
-        ];
-
-        const fullNorm = normalizeSearchText(haystackParts.join(' '));
-        const matchesAll = tokens.every((tk) => fullNorm.includes(tk));
-        if (!matchesAll) return null;
-
-        let matchedLyricLine: string | null = null;
-        for (const line of allLyricsLines) {
-          const normLine = normalizeSearchText(line);
-          if (tokens.some((tk) => normLine.includes(tk))) {
-            matchedLyricLine = line.trim();
-            break;
-          }
-        }
-
-        return { session, matchedLyricLine };
-      })
-      .filter(
-        (
-          item
-        ): item is { session: WorshipSession; matchedLyricLine: string | null } =>
-          item !== null
+        ].join(' ')
       );
+      if (tokens.every((tk) => metaHaystack.includes(tk))) {
+        titleResults.push({ session, rank: 3 });
+      }
+    }
+
+    titleResults.sort((a, b) => a.rank - b.rank);
+
+    const allSessions = [
+      ...titleResults.map((r) => r.session),
+      ...lyricResults.map((r) => r.session),
+    ];
+
+    return { titleResults, lyricResults, allSessions };
   }, [chronologicalDesc, query, todayMidnightTs]);
 
   // Calendar state grouped by YYYY-MM-DD and YYYY-MM
@@ -591,6 +649,15 @@ export default function SearchExplorerShell({
     return groups.filter((g) => g.sessions.length > 0);
   }, [chronologicalDesc]);
 
+  const stylesSummaryText = useMemo(() => {
+    const labels = stylesList.map((g) => g.label.replace(' Inesquecíveis', ''));
+    if (labels.length === 0) return 'Nenhum estilo cadastrado ainda';
+    if (labels.length === 1) return `Explore louvores no estilo ${labels[0]}`;
+    const last = labels[labels.length - 1];
+    const head = labels.slice(0, -1).join(', ');
+    return `Navegue entre ${head} e ${last}`;
+  }, [stylesList]);
+
   const activeStyleGroup = useMemo(() => {
     if (!selectedStyleBucket) return stylesList[0] || null;
     return stylesList.find((g) => g.id === selectedStyleBucket) || stylesList[0] || null;
@@ -633,7 +700,7 @@ export default function SearchExplorerShell({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Ex: Tudo é perda, Vinícius Diniz, Harpa, novembro 2026..."
+                placeholder="Ex: Tudo é perda, Vinícius Diniz, Clássico, novembro 2026..."
                 aria-label="Buscar louvores por título, letra, ministro, data ou estilo"
                 className="w-full h-13 pl-12 pr-12 rounded-2xl bg-white dark:bg-[#191614] border border-outline/80 dark:border-[#2C2622] text-[14px] sm:text-[15px] text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/65 dark:placeholder:text-[#A69D95]/65 shadow-sm focus:outline-none focus:border-secondary dark:focus:border-[#E85D24] transition-colors"
               />
@@ -656,16 +723,16 @@ export default function SearchExplorerShell({
           <section className="flex flex-col gap-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="font-condensed text-[12px] uppercase tracking-wider font-bold text-secondary dark:text-[#E85D24] tabular-nums">
-                {searchResults.length}{' '}
-                {searchResults.length === 1 ? 'louvor encontrado' : 'louvores encontrados'}
+                {searchGroups.allSessions.length}{' '}
+                {searchGroups.allSessions.length === 1
+                  ? 'louvor encontrado'
+                  : 'louvores encontrados'}
               </span>
 
-              {searchResults.length > 1 && (
+              {searchGroups.allSessions.length > 1 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    launchOrderedPlayback(searchResults.map((r) => r.session))
-                  }
+                  onClick={() => launchOrderedPlayback(searchGroups.allSessions)}
                   className="h-9 px-4 rounded-full bg-secondary dark:bg-[#D94E18] text-white font-condensed text-[11px] uppercase tracking-wider font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5 fill-white" />
@@ -674,34 +741,82 @@ export default function SearchExplorerShell({
               )}
             </div>
 
-            {searchResults.length > 0 ? (
-              <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] divide-y divide-outline/40 dark:divide-[#2C2622] overflow-hidden">
-                {searchResults.map(({ session, matchedLyricLine }) => (
-                  <SearchSongLink
-                    key={session.slug}
-                    session={session}
-                    onPlay={(s) => playSession(s, { autoplay: true, freshQueue: true })}
-                    onLongPressTrigger={openWorshipContextMenu}
-                    lyricLine={matchedLyricLine}
-                    subtitle={
-                      <span>
-                        <strong className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
-                          {session.ministry.name}
-                        </strong>{' '}
-                        · {session.styleCategory.name} · {session.recordedDate} ·{' '}
-                        <span className="tabular-nums">
-                          {formatTime(session.defaultDurationSec)}
-                        </span>
-                      </span>
-                    }
-                    rightSlot={
-                      <div className="w-10 h-10 rounded-full bg-secondary/10 dark:bg-[#D94E18]/20 text-secondary dark:text-[#FF8A5B] flex items-center justify-center shrink-0 group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white transition-colors">
-                        <Play className="w-4 h-4 fill-current ml-0.5" />
-                      </div>
-                    }
-                    className="group flex items-center gap-3.5 p-3.5 sm:p-4 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors select-none"
-                  />
-                ))}
+            {searchGroups.allSessions.length > 0 ? (
+              <div className="flex flex-col gap-5">
+                {searchGroups.titleResults.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <h2 className="font-condensed text-[12px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95] px-1">
+                      Louvores ({searchGroups.titleResults.length})
+                    </h2>
+                    <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] divide-y divide-outline/40 dark:divide-[#2C2622] overflow-hidden">
+                      {searchGroups.titleResults.map(({ session }) => (
+                        <SearchSongLink
+                          key={`title-${session.slug}`}
+                          session={session}
+                          onPlay={(s) =>
+                            playSession(s, { autoplay: true, freshQueue: true })
+                          }
+                          onLongPressTrigger={openWorshipContextMenu}
+                          subtitle={
+                            <span>
+                              <strong className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
+                                {session.ministry.name}
+                              </strong>{' '}
+                              · {session.styleCategory.name} · {getRelativeLabel(session)} ·{' '}
+                              <span className="tabular-nums">
+                                {formatTime(resolveSessionDurationSec(session))}
+                              </span>
+                            </span>
+                          }
+                          rightSlot={
+                            <div className="w-10 h-10 rounded-full bg-secondary/10 dark:bg-[#D94E18]/20 text-secondary dark:text-[#FF8A5B] flex items-center justify-center shrink-0 group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white transition-colors">
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            </div>
+                          }
+                          className="group flex items-center gap-3.5 p-3.5 sm:p-4 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors select-none"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {searchGroups.lyricResults.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <h2 className="font-condensed text-[12px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95] px-1">
+                      Nas letras ({searchGroups.lyricResults.length})
+                    </h2>
+                    <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] divide-y divide-outline/40 dark:divide-[#2C2622] overflow-hidden">
+                      {searchGroups.lyricResults.map(({ session, matchedLyricLine }) => (
+                        <SearchSongLink
+                          key={`lyric-${session.slug}`}
+                          session={session}
+                          onPlay={(s) =>
+                            playSession(s, { autoplay: true, freshQueue: true })
+                          }
+                          onLongPressTrigger={openWorshipContextMenu}
+                          lyricLine={matchedLyricLine}
+                          subtitle={
+                            <span>
+                              <strong className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
+                                {session.ministry.name}
+                              </strong>{' '}
+                              · {session.styleCategory.name} · {getRelativeLabel(session)} ·{' '}
+                              <span className="tabular-nums">
+                                {formatTime(resolveSessionDurationSec(session))}
+                              </span>
+                            </span>
+                          }
+                          rightSlot={
+                            <div className="w-10 h-10 rounded-full bg-secondary/10 dark:bg-[#D94E18]/20 text-secondary dark:text-[#FF8A5B] flex items-center justify-center shrink-0 group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white transition-colors">
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            </div>
+                          }
+                          className="group flex items-center gap-3.5 p-3.5 sm:p-4 hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A] transition-colors select-none"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="rounded-2xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-8 text-center flex flex-col items-center gap-2">
@@ -787,7 +902,7 @@ export default function SearchExplorerShell({
                   Estilos
                 </h2>
                 <p className="font-sans text-[12px] sm:text-[13px] text-white/85 mt-1.5 line-clamp-2">
-                  Navegue entre Clássicos, Contemporâneos, Harpa Cristã e Animados
+                  {stylesSummaryText}
                 </p>
               </div>
             </button>
@@ -841,8 +956,7 @@ export default function SearchExplorerShell({
                     'Escolha o dia exato do culto para ouvir os louvores daquela data'}
                   {activePanel === 'ministries' &&
                     'Escolha um ministro para ouvir suas ministrações'}
-                  {activePanel === 'styles' &&
-                    'Navegue entre Clássicos, Contemporâneos, Harpa Cristã e Animados'}
+                  {activePanel === 'styles' && stylesSummaryText}
                   {activePanel === 'recent' &&
                     'Ordem cronológica do culto mais recente para o mais antigo'}
                 </p>
@@ -1172,7 +1286,7 @@ export default function SearchExplorerShell({
                         <div className="flex items-center gap-3 shrink-0">
                           <span className="hidden sm:inline-flex items-center gap-1 font-condensed text-[12px] text-on-surface-variant dark:text-[#A69D95] tabular-nums">
                             <Clock className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
-                            {formatTime(s.defaultDurationSec)}
+                            {formatTime(resolveSessionDurationSec(s))}
                           </span>
                           <div className="w-9 h-9 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] flex items-center justify-center text-secondary dark:text-[#E85D24] group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white group-hover:border-transparent transition-colors">
                             <Play className="w-3.5 h-3.5 fill-current ml-0.5" />

@@ -49,6 +49,7 @@ import {
   LogOut,
   Eye,
   RefreshCw,
+  Sliders,
 } from 'lucide-react';
 import {
   WorshipSession,
@@ -101,7 +102,9 @@ interface EditableTrack {
 }
 
 type StudioTab = 'editor' | 'preview' | 'html';
-type AdminWorkspace = 'crm' | 'users' | 'studio' | 'new-manager' | 'stats';
+import AudioRemasterStudio from './AudioRemasterStudio';
+
+type AdminWorkspace = 'crm' | 'users' | 'studio' | 'new-manager' | 'remaster' | 'stats';
 
 function createDefaultTracks(): EditableTrack[] {
   return [
@@ -1504,6 +1507,11 @@ export default function PostBuilderStudio() {
                 icon: Sparkles,
               },
               {
+                id: 'remaster' as const,
+                label: 'Remasterização',
+                icon: Sliders,
+              },
+              {
                 id: 'stats' as const,
                 label: 'Estatísticas',
                 icon: BarChart3,
@@ -1590,12 +1598,13 @@ export default function PostBuilderStudio() {
           </div>
         </div>
 
-        <div className="px-4 pb-2.5 grid grid-cols-5 gap-1">
+        <div className="px-4 pb-2.5 grid grid-cols-6 gap-1">
           {[
             { id: 'crm' as const, label: 'CRM' },
             { id: 'users' as const, label: 'Contas' },
             { id: 'studio' as const, label: 'Antigo' },
             { id: 'new-manager' as const, label: 'Novo' },
+            { id: 'remaster' as const, label: 'Áudio' },
             { id: 'stats' as const, label: 'Stats' },
           ].map((tab) => (
             <button
@@ -1629,6 +1638,8 @@ export default function PostBuilderStudio() {
                 ? 'Gerencie contas Google cadastradas no Supabase, edite nomes e veja os louvores ouvidos.'
                 : workspace === 'new-manager'
                 ? `Gerenciador Novo passo a passo com ondas visuais (${catalogSessions.length} louvores).`
+                : workspace === 'remaster'
+                ? 'Equalizador visual ao vivo, presets por cantor, conversão em .opus e envio para o Cloudflare R2.'
                 : workspace === 'stats'
                 ? 'Estatísticas completas dos louvores, cantores e estilos do catálogo.'
                 : `Gerenciador Antigo — edite ou exporte sessões (${catalogSessions.length} louvores).`}
@@ -1720,6 +1731,11 @@ export default function PostBuilderStudio() {
             onDismissGithubNotice={() => setGithubSyncNotice(null)}
             onExportJson={handleExportBackupJson}
           />
+        )}
+
+        {/* WORKSPACE 3B2: REMASTERIZAÇÃO POR CANTOR */}
+        {workspace === 'remaster' && (
+          <AudioRemasterStudio catalogSessions={catalogSessions} />
         )}
 
         {/* WORKSPACE 3C: ESTATÍSTICAS EXCLUSIVAS DO CATÁLOGO */}

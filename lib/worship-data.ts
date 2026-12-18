@@ -136,10 +136,10 @@ export const RELATIVE_DATE_STYLE_OPTIONS: {
   label: string;
   exampleToday: string;
 }[] = [
-  { value: 'gravado', label: 'Gravado', exampleToday: 'Gravado hoje / há X dias' },
-  { value: 'publicado', label: 'Publicado', exampleToday: 'Publicado hoje / há X dias' },
-  { value: 'culto', label: 'Culto', exampleToday: 'Culto de hoje / há X dias' },
-  { value: 'aovivo', label: 'Ao vivo', exampleToday: 'Ao vivo hoje / há X dias' },
+  { value: 'gravado', label: 'Gravado', exampleToday: 'Gravado há X dias' },
+  { value: 'publicado', label: 'Gravado (padrão)', exampleToday: 'Gravado há X dias' },
+  { value: 'culto', label: 'Gravado (padrão)', exampleToday: 'Gravado há X dias' },
+  { value: 'aovivo', label: 'Gravado (padrão)', exampleToday: 'Gravado há X dias' },
 ];
 
 const PT_MONTHS: Record<string, number> = {
@@ -338,90 +338,25 @@ export function formatRhythmBadgeLabel(
   return `${formatRhythmLevelLabel(start)} → ${formatRhythmLevelLabel(end)}`;
 }
 
-function hashSeed(input: string): number {
-  let h = 0;
-  for (let i = 0; i < input.length; i++) {
-    h = (h * 31 + input.charCodeAt(i)) >>> 0;
-  }
-  return h;
-}
-
 export function computeRelativeDateLabel(
   dateInput?: string,
-  seedOrStyle: string = 'gravado',
+  _seedOrStyle: string = 'gravado',
   nowTimestamp?: number | null
 ): string {
+  void _seedOrStyle;
   const diffDays = getDateDiffDays(dateInput, nowTimestamp);
   if (diffDays === null) return '';
 
-  const seed = hashSeed(`${seedOrStyle}:${dateInput || ''}`);
-  const pick = <T,>(options: T[]): T => options[seed % options.length];
-
   if (diffDays === 0) {
-    return pick(['Gravado hoje', 'Culto de hoje', 'Publicado hoje', 'Ministração de hoje']);
+    return 'Gravado há 0 dias';
   }
 
   if (diffDays < 0) {
     const abs = Math.abs(diffDays);
-    if (abs === 1) {
-      return pick(['Agendado para amanhã', 'Culto amanhã', 'Transmissão amanhã']);
-    }
-    if (abs < 7) {
-      return pick([
-        `Em ${abs} dias`,
-        `Daqui a ${abs} dias`,
-        `Agendado para daqui a ${abs} dias`,
-      ]);
-    }
-    if (abs < 30) {
-      const w = Math.max(1, Math.floor(abs / 7));
-      return `Daqui a ${w} ${w === 1 ? 'semana' : 'semanas'}`;
-    }
-    const m = Math.max(1, Math.round(abs / 30));
-    return `Daqui a ${m} ${m === 1 ? 'mês' : 'meses'}`;
+    return `Gravado em ${abs} ${abs === 1 ? 'dia' : 'dias'}`;
   }
 
-  if (diffDays === 1) {
-    return pick(['Gravado ontem', 'Culto de ontem', 'Ontem', 'Publicado ontem']);
-  }
-
-  if (diffDays === 7) {
-    return pick(['Gravado há 1 semana', 'Há 1 semana', 'Culto há 7 dias']);
-  }
-
-  if (diffDays < 14) {
-    return pick([
-      `Gravado há ${diffDays} dias`,
-      `Há ${diffDays} dias`,
-      `Culto há ${diffDays} dias`,
-      `Publicado há ${diffDays} dias`,
-    ]);
-  }
-
-  if (diffDays < 30) {
-    const weeks = Math.floor(diffDays / 7);
-    return pick([
-      `Gravado há ${weeks} ${weeks === 1 ? 'semana' : 'semanas'}`,
-      `Há ${weeks} ${weeks === 1 ? 'semana' : 'semanas'}`,
-      `Culto há ${weeks} ${weeks === 1 ? 'semana' : 'semanas'}`,
-    ]);
-  }
-
-  if (diffDays < 365) {
-    const months = Math.max(1, Math.floor(diffDays / 30));
-    return pick([
-      `Gravado há ${months} ${months === 1 ? 'mês' : 'meses'}`,
-      `Há ${months} ${months === 1 ? 'mês' : 'meses'}`,
-      `Publicado há ${months} ${months === 1 ? 'mês' : 'meses'}`,
-    ]);
-  }
-
-  const years = Math.max(1, Math.floor(diffDays / 365));
-  return pick([
-    `Gravado há ${years} ${years === 1 ? 'ano' : 'anos'}`,
-    `Há ${years} ${years === 1 ? 'ano' : 'anos'}`,
-    `Culto há ${years} ${years === 1 ? 'ano' : 'anos'}`,
-  ]);
+  return `Gravado há ${diffDays} ${diffDays === 1 ? 'dia' : 'dias'}`;
 }
 
 export function formatBrandName(brand?: string): string {
@@ -479,7 +414,7 @@ export const WORSHIP_SESSION: WorshipSession = {
       title: 'Porque Ele Vive',
       artist: 'William & Gloria Gaither • Harpa Cristã',
       startSec: 413,
-      endSec: 618,
+      endSec: 617,
       timeRangeLabel: '06:53 - 10:17',
       lyrics: [
         '"Deus enviou Seu Filho amado para morrer no meu lugar.',
@@ -524,6 +459,45 @@ export function formatTime(seconds: number): string {
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function resolveSessionDurationSec(
+  session: Pick<WorshipSession, 'defaultDurationSec' | 'tracks'>,
+  liveDurationSec?: number | null
+): number {
+  if (
+    typeof liveDurationSec === 'number' &&
+    Number.isFinite(liveDurationSec) &&
+    liveDurationSec > 0
+  ) {
+    return Math.floor(liveDurationSec);
+  }
+  const declared = Number(session.defaultDurationSec);
+  if (Number.isFinite(declared) && declared > 0) {
+    return Math.floor(declared);
+  }
+  const maxTrackEnd = (session.tracks || []).reduce(
+    (max, track) => Math.max(max, Number(track.endSec) || 0),
+    0
+  );
+  return maxTrackEnd > 0 ? Math.floor(maxTrackEnd) : 0;
+}
+
+export function getTrackDisplayTimeRange(
+  track: Pick<MedleyTrack, 'startSec' | 'endSec' | 'timeRangeLabel'>,
+  trackIndex: number,
+  totalTracks: number,
+  totalDurationSec: number
+): string {
+  const startSec = Math.max(0, Math.floor(Number(track.startSec) || 0));
+  const isLast = trackIndex === totalTracks - 1;
+  const resolvedTotal = Math.max(0, Math.floor(Number(totalDurationSec) || 0));
+  const rawEnd = Math.max(startSec, Math.floor(Number(track.endSec) || 0));
+  const endSec = isLast && resolvedTotal > startSec ? resolvedTotal : rawEnd;
+  if (resolvedTotal === 0 && rawEnd === 0 && track.timeRangeLabel) {
+    return track.timeRangeLabel;
+  }
+  return `${formatTime(startSec)} - ${formatTime(endSec)}`;
 }
 
 export function parseTimeToSec(value: string): number {

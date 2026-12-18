@@ -50,6 +50,8 @@ import {
   GLOBAL_THEME_STORAGE_KEY,
   GLOBAL_THEME_CHANGE_EVENT,
   formatTime,
+  resolveSessionDurationSec,
+  getTrackDisplayTimeRange,
   formatBrandName,
   computeRelativeDateLabel,
   getMinistrySlug,
@@ -714,8 +716,9 @@ export default function WorshipPlayerShell({
     volume,
   ]);
 
-  // Progress Bar Pointer Handlers
-  const safeDuration = Math.max(1, duration || session.defaultDurationSec || 1);
+  // Progress Bar Pointer Handlers (single source of truth for duration)
+  const resolvedDurationSec = resolveSessionDurationSec(session, duration);
+  const safeDuration = Math.max(1, resolvedDurationSec || 1);
   const liveRatio = Math.max(0, Math.min(1, currentTime / safeDuration));
   const displayRatio = dragProgressRatio !== null ? dragProgressRatio : liveRatio;
   const displayTime =
@@ -1325,7 +1328,7 @@ export default function WorshipPlayerShell({
 
               <div className="flex items-center justify-between text-[12px] font-sans font-medium text-white/60 tabular-nums -mt-1">
                 <span>{formatTime(displayTime)}</span>
-                <span>{formatTime(duration)}</span>
+                <span>{formatTime(resolvedDurationSec)}</span>
               </div>
             </div>
 
@@ -1505,7 +1508,13 @@ export default function WorshipPlayerShell({
                             {track.title}
                           </h3>
                           <p className="font-sans text-[12px] text-[#E85D24] truncate tabular-nums mt-0.5">
-                            {track.timeRangeLabel} • {track.artist}
+                            {getTrackDisplayTimeRange(
+                              track,
+                              idx,
+                              session.tracks.length,
+                              resolvedDurationSec
+                            )}{' '}
+                            • {track.artist}
                           </p>
                         </div>
                       </div>

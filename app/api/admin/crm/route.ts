@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAdminRequestAuthenticated } from '@/lib/admin-auth';
 import { getAllWorshipViewStats } from '@/lib/analytics-store';
+import { QUALIFIED_LISTEN_SECONDS } from '@/lib/listening-store';
 import {
   getRuntimeSupabaseCredentials,
   getSupabaseAdminClient,
@@ -41,6 +42,35 @@ export interface CrmUserRecord {
   updatedAt: string;
   favorites: CrmFavoriteItem[];
   listenedWorships: CrmListeningItem[];
+}
+
+export interface CrmAnalyticsPayload {
+  byDay: {
+    date: string;
+    plays: number;
+    listenSeconds: number;
+    activeDevices: number;
+  }[];
+  bySinger: {
+    singer: string;
+    plays: number;
+    listenSeconds: number;
+    favorites: number;
+  }[];
+  byPlays: {
+    slug: string;
+    title: string;
+    singer: string;
+    plays: number;
+    listenSeconds: number;
+    views: number;
+  }[];
+  byFavorites: {
+    slug: string;
+    title: string;
+    singer: string;
+    favorites: number;
+  }[];
 }
 
 export async function GET(req: NextRequest) {
@@ -131,31 +161,158 @@ export async function GET(req: NextRequest) {
           listenedByDevice.set(did, list);
         }
 
-        users = (profilesRes.data || []).map((prof) => {
-          const id = String(prof.device_id || '');
-          const dtype = String(prof.device_type || 'Dispositivo');
-          const ip = String(prof.ip_address || '');
-          return {
-            id,
-            email: ip ? `${dtype} · IP ${ip}` : dtype,
-            fullName: String(prof.device_name || dtype || 'Dispositivo'),
-            avatarUrl: '',
-            deviceType: dtype,
-            ipAddress: ip,
-            totalListenSeconds: Number(prof.total_listen_seconds || 0),
-            totalPlays: Number(prof.total_plays || 0),
-            createdAt: String(prof.created_at || ''),
-            updatedAt: String(prof.updated_at || ''),
-            favorites: favsByDevice.get(id) || [],
-            listenedWorships: listenedByDevice.get(id) || [],
-          };
-        });
+        users = (profilesRes.data || [])
+          .map((prof) => {
+            const id = String(prof.device_id || '');
+            const dtype = String(prof.device_type || 'Dispositivo');
+            const ip = String(prof.ip_address || '');
+            const totalListenSeconds = Number(prof.total_listen_seconds || 0);
+            const totalPlays = Number(prof.total_plays || 0);
+            return {
+              id,
+              email: ip ? `${dtype} · IP ${ip}` : dtype,
+              fullName: String(prof.device_name || dtype || 'Dispositivo'),
+              avatarUrl: '',
+              deviceType: dtype,
+              ipAddress: ip,
+              totalListenSeconds,
+              totalPlays,
+              createdAt: String(prof.created_at || ''),
+              updatedAt: String(prof.updated_at || ''),
+              favorites: favsByDevice.get(id) || [],
+              listenedWorships: listenedByDevice.get(id) || [],
+            };
+          })
+          .filter(
+            (u) =>
+              u.totalListenSeconds > QUALIFIED_LISTEN_SECONDS ||
+              u.totalPlays >= 1
+          );
       }
     } catch (err) {
       supabaseError =
         err instanceof Error ? err.message : 'Erro ao consultar Supabase';
     }
   }
+
+  // Prepare aggregated analytics datasets for charts (day, singer, plays, favorites)
+  const dayMap = new Map<
+    string,
+    { plays: number; listenSeconds: number; deviceIds: Set<string> }
+  >();
+  const singerMap = new Map<
+    string,
+    { singer: string; plays: number; listenSeconds: number; favorites: number }
+  >();
+  const playsMap = new Map<
+    string,
+    {
+      slug: string;
+      title: string;
+      singer: string;
+      plays: number;
+      listenSeconds: number;
+      views: number;
+    }
+  >();
+  const favSlugMap = new Map<
+    string,
+    { slug: string; title: string; singer: string; favorites: number }
+  >();
+
+  for (const user of users) {
+    for (const item of user.listenedWorships) {
+      const dateKey = item.updatedAt ? item.updatedAt.slice(0, 10) : '';
+      if (dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+        const dayEntry = dayMap.get(dateKey) || {
+          plays: 0,
+          listenSeconds: 0,
+          deviceIds: new Set<string>(),
+        };
+        dayEntry.plays += item.playCount;
+        dayEntry.listenSeconds += item.listenSeconds;
+        dayEntry.deviceIds.add(user.id);
+        dayMap.set(dateKey, dayEntry);
+      }
+
+      const singerName = (item.singer || 'Ministério').trim();
+      const sEntry = singerMap.get(singerName) || {
+        singer: singerName,
+        plays: 0,
+        listenSeconds: 0,
+        favorites: 0,
+      };
+      sEntry.plays += item.playCount;
+      sEntry.listenSeconds += item.listenSeconds;
+      singerMap.set(singerName, sEntry);
+
+      const pEntry = playsMap.get(item.slug) || {
+        slug: item.slug,
+        title: item.title || item.slug,
+        singer: singerName,
+        plays: 0,
+        listenSeconds: 0,
+        views: viewsMap[item.slug]?.viewCount || 0,
+      };
+      pEntry.plays += item.playCount;
+      pEntry.listenSeconds += item.listenSeconds;
+      playsMap.set(item.slug, pEntry);
+    }
+
+    for (const fav of user.favorites) {
+      const singerName = (fav.singer || 'Ministério').trim();
+      const sEntry = singerMap.get(singerName) || {
+        singer: singerName,
+        plays: 0,
+        listenSeconds: 0,
+        favorites: 0,
+      };
+      sEntry.favorites += 1;
+      singerMap.set(singerName, sEntry);
+
+      const fEntry = favSlugMap.get(fav.slug) || {
+        slug: fav.slug,
+        title: fav.title || fav.slug,
+        singer: singerName,
+        favorites: 0,
+      };
+      fEntry.favorites += 1;
+      favSlugMap.set(fav.slug, fEntry);
+    }
+  }
+
+  for (const [slug, stat] of Object.entries(viewsMap)) {
+    if (!playsMap.has(slug)) {
+      playsMap.set(slug, {
+        slug,
+        title: slug,
+        singer: '',
+        plays: 0,
+        listenSeconds: 0,
+        views: stat.viewCount || 0,
+      });
+    }
+  }
+
+  const analytics: CrmAnalyticsPayload = {
+    byDay: Array.from(dayMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([date, val]) => ({
+        date,
+        plays: val.plays,
+        listenSeconds: val.listenSeconds,
+        activeDevices: val.deviceIds.size,
+      })),
+    bySinger: Array.from(singerMap.values()).sort(
+      (a, b) => b.listenSeconds - a.listenSeconds || b.plays - a.plays
+    ),
+    byPlays: Array.from(playsMap.values()).sort(
+      (a, b) => b.plays - a.plays || b.listenSeconds - a.listenSeconds
+    ),
+    byFavorites: Array.from(favSlugMap.values()).sort(
+      (a, b) => b.favorites - a.favorites
+    ),
+  };
 
   const totalViews = Object.values(viewsMap).reduce(
     (sum, item) => sum + (item.viewCount || 0),
@@ -177,6 +334,7 @@ export async function GET(req: NextRequest) {
       totalUserListenSeconds,
       totalFavorites,
     },
+    analytics,
     users,
   });
 }

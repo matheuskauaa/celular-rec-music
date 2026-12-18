@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '@/lib/supabase-admin';
-import { normalizeListeningPosition } from '@/lib/listening-store';
+import {
+  QUALIFIED_LISTEN_SECONDS,
+  normalizeListeningPosition,
+} from '@/lib/listening-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -161,7 +164,39 @@ export async function POST(req: NextRequest) {
         ? requestedName
         : existingProf?.device_name || requestedName || deviceType;
 
+    const deltaSecInput =
+      body.action === 'sync_progress'
+        ? Math.max(0, Math.round(body.progress?.deltaSeconds || 0))
+        : 0;
+    const confirmedPlayInput =
+      body.action === 'sync_progress' && Boolean(body.progress?.incrementPlay);
+    const positionSecInput =
+      body.action === 'sync_progress'
+        ? Math.max(0, Number(body.progress?.positionSec || 0))
+        : 0;
+    const durationSecInput =
+      body.action === 'sync_progress'
+        ? Math.max(0, Number(body.progress?.durationSec || 0))
+        : 0;
+    const completedShortTrack =
+      durationSecInput > 0 && positionSecInput >= durationSecInput * 0.85;
+    const hasQualifiedListen =
+      deltaSecInput > QUALIFIED_LISTEN_SECONDS ||
+      (confirmedPlayInput && positionSecInput > QUALIFIED_LISTEN_SECONDS) ||
+      positionSecInput > QUALIFIED_LISTEN_SECONDS ||
+      completedShortTrack;
+
     if (!existingProf) {
+      if (body.action !== 'sync_progress' || !hasQualifiedListen) {
+        return NextResponse.json({
+          ok: true,
+          cloudSynced: false,
+          skippedReason: 'awaiting_first_listen',
+          ipAddress,
+          deviceType,
+        });
+      }
+
       await supabase.from('device_profiles').upsert(
         {
           device_id: deviceId,

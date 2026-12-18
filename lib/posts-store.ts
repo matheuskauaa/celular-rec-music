@@ -9,6 +9,7 @@ import {
   parseTimeToSec,
   slugify,
   normalizeRhythmLevel,
+  computeRelativeDateLabel,
 } from './worship-data';
 
 const PUBLIC_BACKUP_FILENAME = 'louvores.json';
@@ -411,8 +412,12 @@ export function normalizeWorshipSession(
     titleParts: titleParts.length > 0 ? titleParts : [cleanSlug.toUpperCase()],
     recordedDate: raw.recordedDate || 'Recente',
     recordedIsoDate: raw.recordedIsoDate || '',
-    relativeDateStyle: raw.relativeDateStyle || 'gravado',
-    recordedRelative: raw.recordedRelative || '',
+    relativeDateStyle: 'gravado',
+    recordedRelative:
+      computeRelativeDateLabel(
+        raw.recordedIsoDate || raw.recordedDate || raw.createdAt || '',
+        cleanSlug
+      ) || 'Gravado recentemente',
     audioSrc: String(raw.audioSrc || ''),
     defaultDurationSec:
       Number.isFinite(Number(raw.defaultDurationSec)) && Number(raw.defaultDurationSec) >= 0

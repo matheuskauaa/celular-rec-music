@@ -1,10 +1,135 @@
 'use client';
 
-import { Fragment, useCallback, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Church, Moon, Sun } from 'lucide-react';
 
 export const CHURCH_LOGO_URL = 'https://i.ibb.co/bg5B2TgZ/logo.png';
 export const CHURCH_INSTAGRAM_URL = 'https://www.instagram.com/recalagoas/';
+
+/**
+ * Safely downscales compatible image CDN URLs (like Googleusercontent)
+ * for small thumbnails while preserving full quality for Hero / Player covers.
+ */
+export function getSizedImageUrl(
+  rawUrl: string | undefined | null,
+  size: 'thumb' | 'card' | 'full'
+): string {
+  const url = (rawUrl || '').trim();
+  if (!url) return '';
+  if (size === 'full') return url;
+  const targetPx = size === 'thumb' ? 280 : 520;
+  try {
+    if (/lh[0-9]*\.googleusercontent\.com/i.test(url)) {
+      if (/=w\d+/i.test(url)) {
+        return url.replace(/=w\d+[^&]*/i, `=w${targetPx}-rw`);
+      }
+      if (/=s\d+/i.test(url)) {
+        return url.replace(/=s\d+[^&]*/i, `=s${targetPx}`);
+      }
+      return `${url}=w${targetPx}`;
+    }
+    if (/images\.unsplash\.com/i.test(url)) {
+      const parsed = new URL(url);
+      parsed.searchParams.set('w', String(targetPx));
+      parsed.searchParams.set('q', size === 'thumb' ? '62' : '74');
+      parsed.searchParams.set('auto', 'format');
+      return parsed.toString();
+    }
+  } catch {
+    // Keep original URL on parse failure
+  }
+  return url;
+}
+
+export function SmartCoverImage({
+  src,
+  alt,
+  size = 'card',
+  priority = false,
+  className = 'w-full h-full object-cover object-top',
+  imgStyle,
+  onAspectDetected,
+}: {
+  src?: string | null;
+  alt: string;
+  size?: 'thumb' | 'card' | 'full';
+  priority?: boolean;
+  className?: string;
+  imgStyle?: React.CSSProperties;
+  onAspectDetected?: (orientation: 'portrait' | 'square' | 'landscape') => void;
+}) {
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [inView, setInView] = useState(priority);
+
+  useEffect(() => {
+    if (priority || inView) return;
+    const el = imgRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '180px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [priority, inView]);
+
+  const resolvedSrc = getSizedImageUrl(src, size);
+  const useLogoFallback = !resolvedSrc || failedSrc === resolvedSrc;
+
+  if (useLogoFallback && logoFailed) {
+    return (
+      <div className="w-full h-full bg-[#1C1613] flex items-center justify-center">
+        <Church className="w-7 h-7 text-[#E85D24]" />
+      </div>
+    );
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      ref={imgRef}
+      src={useLogoFallback ? CHURCH_LOGO_URL : inView ? resolvedSrc : CHURCH_LOGO_URL}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
+      fetchPriority={priority ? 'high' : 'low'}
+      style={useLogoFallback || !inView ? { objectPosition: '50% 50%' } : imgStyle}
+      onLoad={(e) => {
+        if (useLogoFallback || !inView) return;
+        const { naturalWidth, naturalHeight } = e.currentTarget;
+        if (!naturalWidth || !naturalHeight) {
+          setFailedSrc(resolvedSrc);
+          return;
+        }
+        if (onAspectDetected) {
+          const ratio = naturalWidth / naturalHeight;
+          if (ratio > 1.2) onAspectDetected('landscape');
+          else if (ratio >= 0.85) onAspectDetected('square');
+          else onAspectDetected('portrait');
+        }
+      }}
+      onError={() => {
+        if (useLogoFallback) {
+          setLogoFailed(true);
+        } else {
+          setFailedSrc(resolvedSrc);
+        }
+      }}
+      className={className}
+    />
+  );
+}
 
 export function WorshipTitleParts({
   parts,
