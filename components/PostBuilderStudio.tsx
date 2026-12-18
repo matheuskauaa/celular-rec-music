@@ -49,6 +49,7 @@ import {
   LogOut,
   Eye,
   RefreshCw,
+  CloudUpload,
 } from 'lucide-react';
 import {
   WorshipSession,
@@ -79,9 +80,17 @@ import {
 import { generateStandaloneWorshipHtml } from '@/lib/html-generator';
 import WorshipPlayerShell from './WorshipPlayerShell';
 import AdminCrmOverview, { CrmDashboardPayload } from './AdminCrmOverview';
+import NewWorshipManager from './NewWorshipManager';
 
 const emptySubscribe = () => () => {};
 const DRAFT_CATALOG_KEY = 'rec-music-catalog-draft-v1';
+
+function stripWaveformFromSessions(sessions: WorshipSession[]): WorshipSession[] {
+  return sessions.map((session) => {
+    const { waveformPeaks: _omitted, ...rest } = session;
+    return rest;
+  });
+}
 
 interface EditableTrack {
   id: string;
@@ -93,7 +102,7 @@ interface EditableTrack {
 }
 
 type StudioTab = 'editor' | 'preview' | 'html';
-type AdminWorkspace = 'crm' | 'users' | 'studio';
+type AdminWorkspace = 'crm' | 'users' | 'studio' | 'new-manager' | 'stats';
 
 function createDefaultTracks(): EditableTrack[] {
   return [
@@ -139,6 +148,12 @@ export default function PostBuilderStudio() {
     message: string;
   }>({ kind: 'idle', message: '' });
   const [copiedBackupJson, setCopiedBackupJson] = useState(false);
+  const [hasPendingGithubSync, setHasPendingGithubSync] = useState(false);
+  const [isSyncingGithub, setIsSyncingGithub] = useState(false);
+  const [githubSyncNotice, setGithubSyncNotice] = useState<{
+    kind: 'success' | 'error' | 'needs-token';
+    text: string;
+  } | null>(null);
 
   // Audio state
   const [audioFile, setAudioFile] = useState<File | null>(null);
@@ -334,10 +349,11 @@ export default function PostBuilderStudio() {
               parsedDraft.sessions.length > 0
             ) {
               setCatalogSessions(parsedDraft.sessions);
+              setHasPendingGithubSync(true);
               setSyncStatus({
                 kind: 'export-needed',
                 message:
-                  'Rascunho local carregado. Exporte o arquivo louvores.json quando finalizar suas edições.',
+                  'Rascunho local carregado. Atualize no GitHub ou exporte o louvores.json quando finalizar.',
               });
               setLoadingCatalog(false);
               return;
@@ -775,10 +791,15 @@ export default function PostBuilderStudio() {
   ]);
 
   const persistCatalogList = useCallback(async (nextList: WorshipSession[]) => {
+    const cleanList = stripWaveformFromSessions(nextList);
+    setCatalogSessions(cleanList);
+    setHasPendingGithubSync(true);
+    setGithubSyncNotice(null);
+
     const backupPayload: WorshipBackupFile = {
       version: 1,
       updatedAt: new Date().toISOString(),
-      sessions: nextList,
+      sessions: cleanList,
     };
 
     try {
@@ -801,7 +822,7 @@ export default function PostBuilderStudio() {
         setSyncStatus({
           kind: 'export-needed',
           message:
-            'Alteração salva no rascunho! Clique em "Exportar louvores.json" e atualize o arquivo no seu GitHub para publicar no site.',
+            'Alteração pronta! Clique em "Atualizar no sistema" abaixo para publicar direto no GitHub.',
         });
       } else {
         setSyncStatus({
@@ -813,7 +834,7 @@ export default function PostBuilderStudio() {
       setSyncStatus({
         kind: 'export-needed',
         message:
-          'Alteração salva localmente. Clique em "Exportar louvores.json" para baixar o backup completo.',
+          'Alteração salva localmente. Clique em "Atualizar no sistema" ou "Salvar .json".',
       });
     }
   }, []);
@@ -908,6 +929,7 @@ export default function PostBuilderStudio() {
           thumbnailUrl: resolvedVideoThumb,
         },
       };
+      delete cleanSession.waveformPeaks;
 
       const nextList = editingSlug
         ? catalogSessions.map((s) => (s.slug === editingSlug ? cleanSession : s))
@@ -937,10 +959,69 @@ export default function PostBuilderStudio() {
     const payload: WorshipBackupFile = {
       version: 1,
       updatedAt: new Date().toISOString(),
-      sessions: catalogSessions,
+      sessions: stripWaveformFromSessions(catalogSessions),
     };
     return JSON.stringify(payload, null, 2);
   }, [catalogSessions]);
+
+  const handleSyncToGithub = async () => {
+    setIsSyncingGithub(true);
+    setGithubSyncNotice(null);
+    try {
+      const cleanSessions = stripWaveformFromSessions(catalogSessions);
+      const res = await fetch('/api/github/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessions: cleanSessions }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        needsToken?: boolean;
+        error?: string;
+        backup?: { sessions?: WorshipSession[] };
+      };
+
+      if (res.ok && data.ok) {
+        try {
+          localStorage.removeItem(DRAFT_CATALOG_KEY);
+        } catch {
+          // Ignore storage error
+        }
+        if (data.backup?.sessions) {
+          setCatalogSessions(data.backup.sessions);
+        }
+        setHasPendingGithubSync(false);
+        setSyncStatus({
+          kind: 'saved-public',
+          message: 'Catálogo publicado diretamente no GitHub (louvores.json).',
+        });
+        setGithubSyncNotice({
+          kind: 'success',
+          text: 'Atualizado no sistema (GitHub) com sucesso!',
+        });
+        setTimeout(() => setGithubSyncNotice(null), 5000);
+      } else if (data.needsToken) {
+        setGithubSyncNotice({
+          kind: 'needs-token',
+          text:
+            data.error ||
+            'Configure GITHUB_TOKEN nas variáveis do servidor para envio automático, ou use "Salvar .json".',
+        });
+      } else {
+        setGithubSyncNotice({
+          kind: 'error',
+          text: data.error || 'Falha ao atualizar no GitHub.',
+        });
+      }
+    } catch {
+      setGithubSyncNotice({
+        kind: 'error',
+        text: 'Erro de conexão ao tentar enviar para o GitHub.',
+      });
+    } finally {
+      setIsSyncingGithub(false);
+    }
+  };
 
   const handleExportBackupJson = () => {
     const json = buildBackupJsonString();
@@ -1162,6 +1243,16 @@ export default function PostBuilderStudio() {
       .sort((a, b) => b.count - a.count)
       .slice(0, 6);
 
+    const rhythmCounts: Record<WorshipRhythmLevel, number> = {
+      calmo: 0,
+      medio: 0,
+      agitado: 0,
+    };
+    for (const s of catalogSessions) {
+      const r = resolveSessionRhythm(s);
+      rhythmCounts[r.start] = (rhythmCounts[r.start] || 0) + 1;
+    }
+
     return {
       totalSessions: catalogSessions.length,
       totalTracks,
@@ -1169,10 +1260,14 @@ export default function PostBuilderStudio() {
       uniqueMinistries: sortedMinistries.length,
       top3Ministries: sortedMinistries.slice(0, 3),
       chartMinistries: sortedMinistries.slice(0, 5),
+      allMinistriesCount: sortedMinistries,
       top3Cults: sortedCults.slice(0, 3),
+      allCultsCount: sortedCults,
       top3Styles: sortedStyles.slice(0, 3),
       chartStyles: sortedStyles.slice(0, 5),
+      allStylesCount: sortedStyles,
       topArtists,
+      rhythmCounts,
     };
   }, [catalogSessions]);
 
@@ -1394,8 +1489,18 @@ export default function PostBuilderStudio() {
               },
               {
                 id: 'studio' as const,
-                label: 'Gerenciar Louvores',
+                label: 'Gerenciador Antigo',
                 icon: Music,
+              },
+              {
+                id: 'new-manager' as const,
+                label: 'Gerenciador Novo',
+                icon: Sparkles,
+              },
+              {
+                id: 'stats' as const,
+                label: 'Estatísticas',
+                icon: BarChart3,
               },
             ].map((item) => {
               const Icon = item.icon;
@@ -1479,17 +1584,19 @@ export default function PostBuilderStudio() {
           </div>
         </div>
 
-        <div className="px-4 pb-2.5 grid grid-cols-3 gap-1.5">
+        <div className="px-4 pb-2.5 grid grid-cols-5 gap-1">
           {[
             { id: 'crm' as const, label: 'CRM' },
             { id: 'users' as const, label: 'Contas' },
-            { id: 'studio' as const, label: 'Louvores' },
+            { id: 'studio' as const, label: 'Antigo' },
+            { id: 'new-manager' as const, label: 'Novo' },
+            { id: 'stats' as const, label: 'Stats' },
           ].map((tab) => (
             <button
               key={`mob-ws-${tab.id}`}
               type="button"
               onClick={() => setWorkspace(tab.id)}
-              className={`h-9 rounded-xl text-[12px] font-semibold cursor-pointer transition-colors ${
+              className={`h-9 rounded-xl text-[11px] font-semibold cursor-pointer transition-colors ${
                 workspace === tab.id
                   ? 'bg-white text-[#111115]'
                   : 'bg-white/[0.06] text-white/65'
@@ -1502,7 +1609,7 @@ export default function PostBuilderStudio() {
       </header>
 
       {/* Área Principal */}
-      <main className="flex-1 min-w-0 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 flex flex-col gap-6">
+      <main className="flex-1 min-w-0 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-32 flex flex-col gap-6">
         {/* Greeting Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
@@ -1514,7 +1621,11 @@ export default function PostBuilderStudio() {
                 ? 'Acompanhe visualizações privadas, estatísticas do acervo e resumo das contas.'
                 : workspace === 'users'
                 ? 'Gerencie contas Google cadastradas no Supabase, edite nomes e veja os louvores ouvidos.'
-                : `Gerencie e publique sessões no acervo único (${catalogSessions.length} louvores).`}
+                : workspace === 'new-manager'
+                ? `Gerenciador Novo passo a passo com ondas visuais (${catalogSessions.length} louvores).`
+                : workspace === 'stats'
+                ? 'Estatísticas completas dos louvores, cantores e estilos do catálogo.'
+                : `Gerenciador Antigo — edite ou exporte sessões (${catalogSessions.length} louvores).`}
             </p>
           </div>
 
@@ -1533,13 +1644,12 @@ export default function PostBuilderStudio() {
             <button
               type="button"
               onClick={() => {
-                resetFormToNew();
-                setWorkspace('studio');
+                setWorkspace('new-manager');
               }}
-              className="h-9 px-3.5 rounded-full bg-[#6487FF] hover:opacity-95 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3.5 rounded-full bg-[#E85D24] hover:opacity-95 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Novo Louvor</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Gerenciador Novo</span>
             </button>
 
             <button
@@ -1588,6 +1698,182 @@ export default function PostBuilderStudio() {
             onJumpToCatalog={() => setWorkspace('studio')}
             onEditSession={handleEditFromCrm}
           />
+        )}
+
+        {/* WORKSPACE 3B: GERENCIADOR NOVO (CRIATIVO POR ETAPAS) */}
+        {workspace === 'new-manager' && (
+          <NewWorshipManager
+            catalogSessions={catalogSessions}
+            crmData={crmData}
+            onSaveCatalogList={persistCatalogList}
+          />
+        )}
+
+        {/* WORKSPACE 3C: ESTATÍSTICAS EXCLUSIVAS DO CATÁLOGO */}
+        {workspace === 'stats' && (
+          <section className="flex flex-col gap-5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-2xl bg-[#16161B] border border-white/[0.08] p-4">
+                <span className="font-condensed text-[11px] uppercase tracking-wider text-white/45 font-bold block">
+                  Total de Louvores
+                </span>
+                <span className="font-sans text-[28px] font-extrabold text-white tabular-nums mt-1 block">
+                  {studioInsights.totalSessions}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[#16161B] border border-white/[0.08] p-4">
+                <span className="font-condensed text-[11px] uppercase tracking-wider text-white/45 font-bold block">
+                  Total de Músicas
+                </span>
+                <span className="font-sans text-[28px] font-extrabold text-[#8CA6FF] tabular-nums mt-1 block">
+                  {studioInsights.totalTracks}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[#16161B] border border-white/[0.08] p-4">
+                <span className="font-condensed text-[11px] uppercase tracking-wider text-white/45 font-bold block">
+                  Tempo de Acervo
+                </span>
+                <span className="font-sans text-[28px] font-extrabold text-white tabular-nums mt-1 block">
+                  {Math.max(1, Math.round(studioInsights.totalDurationSec / 60))} min
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[#16161B] border border-white/[0.08] p-4">
+                <span className="font-condensed text-[11px] uppercase tracking-wider text-white/45 font-bold block">
+                  Cantores / Ministérios
+                </span>
+                <span className="font-sans text-[28px] font-extrabold text-[#FF8A5B] tabular-nums mt-1 block">
+                  {studioInsights.uniqueMinistries}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {/* Ranking de Cantores */}
+              <div className="rounded-2xl bg-[#16161B] border border-white/[0.08] p-5 flex flex-col gap-3">
+                <h2 className="font-sans text-[15px] font-bold text-white flex items-center gap-2">
+                  <Mic2 className="w-4 h-4 text-[#8CA6FF]" />
+                  <span>Cantores Mais Frequentes</span>
+                </h2>
+                <div className="flex flex-col gap-2.5">
+                  {studioInsights.allMinistriesCount.map((m) => {
+                    const maxC = studioInsights.allMinistriesCount[0]?.count || 1;
+                    const pct = Math.max(10, Math.round((m.count / maxC) * 100));
+                    return (
+                      <div key={`st-min-${m.name}`} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between text-[12px] font-medium">
+                          <span className="text-white truncate">{m.name}</span>
+                          <span className="text-[#8CA6FF] font-mono font-bold tabular-nums">
+                            {m.count}x
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#6487FF]"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Distribuição por Estilo & Ritmo */}
+              <div className="rounded-2xl bg-[#16161B] border border-white/[0.08] p-5 flex flex-col gap-4">
+                <h2 className="font-sans text-[15px] font-bold text-white flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-[#FF8A5B]" />
+                  <span>Estilos &amp; Ritmos</span>
+                </h2>
+                <div className="flex flex-col gap-2.5">
+                  {studioInsights.allStylesCount.map((st) => {
+                    const maxS = studioInsights.allStylesCount[0]?.count || 1;
+                    const pct = Math.max(10, Math.round((st.count / maxS) * 100));
+                    return (
+                      <div key={`st-style-${st.name}`} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between text-[12px] font-medium">
+                          <span className="text-white truncate">{st.name}</span>
+                          <span className="text-[#FF8A5B] font-mono font-bold tabular-nums">
+                            {st.count}
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#E85D24]"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-3 border-t border-white/[0.08] grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-[#0E0E12] p-2.5">
+                    <span className="text-[10px] uppercase text-white/45 font-bold block">
+                      Calmo
+                    </span>
+                    <span className="text-[18px] font-extrabold text-white tabular-nums">
+                      {studioInsights.rhythmCounts.calmo}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-[#0E0E12] p-2.5">
+                    <span className="text-[10px] uppercase text-white/45 font-bold block">
+                      Médio
+                    </span>
+                    <span className="text-[18px] font-extrabold text-[#8CA6FF] tabular-nums">
+                      {studioInsights.rhythmCounts.medio}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-[#0E0E12] p-2.5">
+                    <span className="text-[10px] uppercase text-white/45 font-bold block">
+                      Agitado
+                    </span>
+                    <span className="text-[18px] font-extrabold text-[#FF8A5B] tabular-nums">
+                      {studioInsights.rhythmCounts.agitado}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Louvores Mais Visualizados */}
+              <div className="rounded-2xl bg-[#16161B] border border-white/[0.08] p-5 flex flex-col gap-3">
+                <h2 className="font-sans text-[15px] font-bold text-white flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-[#8CA6FF]" />
+                  <span>Mais Acessados no Catálogo</span>
+                </h2>
+                <div className="flex flex-col divide-y divide-white/[0.06]">
+                  {[...catalogSessions]
+                    .sort(
+                      (a, b) =>
+                        (crmData?.viewsBySlug?.[b.slug]?.viewCount || 0) -
+                        (crmData?.viewsBySlug?.[a.slug]?.viewCount || 0)
+                    )
+                    .slice(0, 7)
+                    .map((item, idx) => {
+                      const views = crmData?.viewsBySlug?.[item.slug]?.viewCount || 0;
+                      return (
+                        <div
+                          key={`stat-view-${item.slug}`}
+                          className="py-2.5 flex items-center justify-between gap-2 text-[12px]"
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="font-mono text-white/40 w-4 shrink-0">
+                              {idx + 1}.
+                            </span>
+                            <span className="text-white font-semibold truncate">
+                              {item.titleParts.join(' + ')}
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#8CA6FF] font-mono font-bold tabular-nums shrink-0">
+                            {views}
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+          </section>
         )}
 
         {/* WORKSPACE 3: ESTÚDIO & GERENCIADOR DE LOUVORES */}
@@ -3183,6 +3469,83 @@ export default function PostBuilderStudio() {
           </div>
         )}
       </main>
+
+      {/* POPUP FLUTUANTE PERSISTENTE PARA ATUALIZAÇÃO DIRETA NO GITHUB */}
+      {(hasPendingGithubSync || githubSyncNotice) && (
+        <div className="fixed bottom-4 left-4 right-4 lg:left-24 xl:left-64 z-50 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto w-full max-w-2xl rounded-2xl bg-[#16161B]/95 backdrop-blur-xl border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.65)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  githubSyncNotice?.kind === 'success'
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : githubSyncNotice?.kind === 'error' ||
+                      githubSyncNotice?.kind === 'needs-token'
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : 'bg-[#E85D24]/20 text-[#FF8A5B]'
+                }`}
+              >
+                <CloudUpload className="w-4 h-4" />
+              </div>
+
+              <div className="min-w-0">
+                <p className="font-sans text-[13px] font-bold text-white leading-tight">
+                  {githubSyncNotice
+                    ? githubSyncNotice.kind === 'success'
+                      ? 'Sincronizado com o GitHub'
+                      : 'Atenção na atualização'
+                    : 'Alterações pendentes no catálogo'}
+                </p>
+                <p className="font-sans text-[11.5px] text-white/65 truncate mt-0.5">
+                  {githubSyncNotice
+                    ? githubSyncNotice.text
+                    : `Deseja atualizar agora todas as informações (${catalogSessions.length} louvores) no GitHub?`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 justify-end">
+              <button
+                type="button"
+                onClick={handleExportBackupJson}
+                title="Baixar arquivo louvores.json"
+                className="h-9 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/75 hover:text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileJson className="w-3.5 h-3.5 text-[#8CA6FF]" />
+                <span>Salvar .json</span>
+              </button>
+
+              {hasPendingGithubSync && (
+                <button
+                  type="button"
+                  disabled={isSyncingGithub}
+                  onClick={() => void handleSyncToGithub()}
+                  className="h-9 px-4 rounded-full bg-[#E85D24] hover:bg-[#D94E18] disabled:opacity-60 text-white text-[12px] font-bold inline-flex items-center gap-1.5 shadow-md cursor-pointer"
+                >
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  <span>
+                    {isSyncingGithub
+                      ? 'Enviando...'
+                      : 'Atualizar no sistema'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setHasPendingGithubSync(false);
+                  setGithubSyncNotice(null);
+                }}
+                aria-label="Dispensar aviso"
+                className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-white/60 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

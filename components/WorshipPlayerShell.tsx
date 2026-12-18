@@ -53,6 +53,7 @@ import {
   formatBrandName,
   computeRelativeDateLabel,
   getMinistrySlug,
+  getCoverCropStyle,
 } from '@/lib/worship-data';
 import { CatalogNavItem } from '@/lib/shuffle-queue';
 import {
@@ -146,7 +147,6 @@ export default function WorshipPlayerShell({
   const [dragProgressRatio, setDragProgressRatio] = useState<number | null>(null);
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
 
-  const [manualPresentation, setManualPresentation] = useState<boolean | null>(null);
   const [presentationDelayElapsed, setPresentationDelayElapsed] = useState(false);
 
   useEffect(() => {
@@ -182,6 +182,12 @@ export default function WorshipPlayerShell({
           '',
           `${url.pathname}${url.search}${url.hash}`
         );
+      }
+      if (url.searchParams.get('presentation') === '1') {
+        globalPlayer.setPresentationMode(true);
+      }
+      if (url.searchParams.get('fullscreen') === '1') {
+        writePresentationFullscreenPref(true);
       }
     } catch {
       // Ignore URL errors
@@ -302,11 +308,11 @@ export default function WorshipPlayerShell({
   const presentationOpen =
     !previewMode &&
     isDesktopOrTablet &&
-    (manualPresentation !== null ? manualPresentation : urlWantsPresentation);
+    (globalPlayer.presentationMode || urlWantsPresentation);
 
   const canMountPresentation =
     presentationOpen &&
-    (manualPresentation === true ||
+    (globalPlayer.presentationMode ||
       globalPlayer.audioStreamingReady ||
       presentationDelayElapsed);
 
@@ -320,11 +326,11 @@ export default function WorshipPlayerShell({
 
   const openPresentation = useCallback(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 768) return;
-    setManualPresentation(true);
-  }, []);
+    globalPlayer.setPresentationMode(true);
+  }, [globalPlayer]);
 
   const closePresentation = useCallback(() => {
-    setManualPresentation(false);
+    globalPlayer.setPresentationMode(false);
     writePresentationFullscreenPref(false);
     void exitAppFullscreen();
     try {
@@ -344,7 +350,7 @@ export default function WorshipPlayerShell({
     } catch {
       // Ignore
     }
-  }, []);
+  }, [globalPlayer]);
 
   useEffect(() => {
     if (!presentationOpen) return;
@@ -652,26 +658,61 @@ export default function WorshipPlayerShell({
     }
   }, [currentTime, currentTrack.title, session.headerBrand, showToast]);
 
-  // Spacebar play/pause when no modal/input is open
+  // Keyboard shortcuts: Space (play/pause), ArrowLeft/ArrowRight (medley prev/next), ArrowUp/ArrowDown (volume)
   useEffect(() => {
     if (previewMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      const targetEl = e.target as HTMLElement | null;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        targetEl?.closest(
+          'input, textarea, select, [contenteditable="true"], [role="slider"]'
+        )
       ) {
         return;
       }
-      if (e.code === 'Space' && activeModal === 'none' && !lyricsOpen) {
+
+      if (e.key === 'Escape' && activeModal !== 'none') {
+        setActiveModal('none');
+        return;
+      }
+
+      if (activeModal !== 'none' || lyricsOpen) return;
+
+      if (e.code === 'Space' && !presentationOpen) {
         e.preventDefault();
         handleTogglePlay();
-      } else if (e.key === 'Escape' && activeModal !== 'none') {
-        setActiveModal('none');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNextTrack();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handlePrevTrack();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const nextVol = Math.min(1, Math.round((volume + 0.05) * 100) / 100);
+        handleVolumeChange(nextVol);
+        showToast(`Volume: ${Math.round(nextVol * 100)}%`);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const nextVol = Math.max(0.02, Math.round((volume - 0.05) * 100) / 100);
+        handleVolumeChange(nextVol);
+        showToast(`Volume: ${Math.round(nextVol * 100)}%`);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, handleTogglePlay, lyricsOpen, previewMode]);
+  }, [
+    activeModal,
+    handleNextTrack,
+    handlePrevTrack,
+    handleTogglePlay,
+    handleVolumeChange,
+    lyricsOpen,
+    presentationOpen,
+    previewMode,
+    showToast,
+    volume,
+  ]);
 
   // Progress Bar Pointer Handlers
   const safeDuration = Math.max(1, duration || session.defaultDurationSec || 1);
@@ -1035,7 +1076,8 @@ export default function WorshipPlayerShell({
                     src={coverUrl}
                     alt={session.ministry.name}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-top"
+                    style={getCoverCropStyle(session.coverCrops?.player, '50% 15%')}
+                    className="w-full h-full object-cover"
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#2B201B] to-[#16181A]">

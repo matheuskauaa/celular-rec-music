@@ -30,12 +30,9 @@ export function getGithubLouvoresUrl(): string {
   return configured || DEFAULT_GITHUB_LOUVORES_URL;
 }
 
-const FALLBACK_WAVEFORM = [
-  0.48, 0.62, 0.71, 0.78, 0.64, 0.88, 0.72, 0.65, 0.9, 0.92,
-  0.84, 0.95, 0.75, 0.83, 0.58, 0.8, 0.85, 0.94, 0.79, 0.86,
-  0.9, 0.98, 0.92, 0.97, 1.0, 0.85, 0.71, 0.68, 0.76, 0.93,
-  0.96, 0.66, 0.75, 0.84, 0.88, 0.65, 0.35, 0.41, 0.28, 0.32,
-];
+export function invalidateRemoteBackupCache(): void {
+  remoteBackupCache = null;
+}
 
 const LOCAL_STORAGE_ROOT = path.join(process.cwd(), 'storage');
 const TMP_STORAGE_ROOT = path.join(os.tmpdir(), 'rec-music-storage');
@@ -359,11 +356,6 @@ export function normalizeWorshipSession(
           },
         ];
 
-  const peaks =
-    Array.isArray(raw.waveformPeaks) && raw.waveformPeaks.length > 0
-      ? raw.waveformPeaks.map((n) => Math.max(0.15, Math.min(1, Number(n) || 0.5)))
-      : FALLBACK_WAVEFORM;
-
   const rawStartRhythm = normalizeRhythmLevel(raw.rhythm?.start);
   const rawEndRhythm = normalizeRhythmLevel(raw.rhythm?.end);
   const normalizedRhythm =
@@ -371,6 +363,35 @@ export function normalizeWorshipSession(
       ? {
           start: rawStartRhythm ?? rawEndRhythm ?? 'medio',
           end: rawEndRhythm ?? rawStartRhythm ?? 'medio',
+        }
+      : undefined;
+
+  const sanitizeCrop = (c?: { x?: unknown; y?: unknown; zoom?: unknown }) => {
+    if (!c || typeof c !== 'object') return undefined;
+    const x = Number(c.x);
+    const y = Number(c.y);
+    const zoom = Number(c.zoom);
+    if (!Number.isFinite(x) && !Number.isFinite(y) && !Number.isFinite(zoom)) {
+      return undefined;
+    }
+    return {
+      x: Number.isFinite(x) ? Math.max(0, Math.min(100, Math.round(x * 10) / 10)) : 50,
+      y: Number.isFinite(y) ? Math.max(0, Math.min(100, Math.round(y * 10) / 10)) : 20,
+      zoom: Number.isFinite(zoom)
+        ? Math.max(1, Math.min(2.5, Math.round(zoom * 100) / 100))
+        : 1,
+    };
+  };
+
+  const heroCrop = sanitizeCrop(raw.coverCrops?.hero);
+  const cardCrop = sanitizeCrop(raw.coverCrops?.card);
+  const playerCrop = sanitizeCrop(raw.coverCrops?.player);
+  const normalizedCoverCrops =
+    heroCrop || cardCrop || playerCrop
+      ? {
+          ...(heroCrop ? { hero: heroCrop } : {}),
+          ...(cardCrop ? { card: cardCrop } : {}),
+          ...(playerCrop ? { player: playerCrop } : {}),
         }
       : undefined;
 
@@ -397,7 +418,6 @@ export function normalizeWorshipSession(
       Number.isFinite(Number(raw.defaultDurationSec)) && Number(raw.defaultDurationSec) >= 0
         ? Number(raw.defaultDurationSec)
         : 0,
-    waveformPeaks: peaks,
     tracks: normalizedTracks,
     ministry: {
       kicker: raw.ministry?.kicker || 'MINISTRAÇÃO',
@@ -406,6 +426,7 @@ export function normalizeWorshipSession(
       imageUrl: raw.ministry?.imageUrl || '',
       bio: raw.ministry?.bio || '',
     },
+    ...(normalizedCoverCrops ? { coverCrops: normalizedCoverCrops } : {}),
     styleCategory: {
       kicker: raw.styleCategory?.kicker || 'ESTILO & RAIZ',
       name: raw.styleCategory?.name || 'Contemporâneo',

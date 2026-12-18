@@ -23,7 +23,7 @@ interface FixedBottomPlayerProps {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
-  waveformPeaks: number[];
+  waveformPeaks?: number[];
   volume: number;
   isFavorite: boolean;
   onTogglePlay: () => void;
@@ -40,6 +40,12 @@ interface FixedBottomPlayerProps {
   previewMode?: boolean;
 }
 
+const DEFAULT_BOTTOM_WAVEFORM = [
+  0.48, 0.62, 0.71, 0.78, 0.64, 0.88, 0.72, 0.65, 0.9, 0.92,
+  0.84, 0.95, 0.75, 0.83, 0.58, 0.8, 0.85, 0.94, 0.79, 0.86,
+  0.9, 0.98, 0.92, 0.97, 1.0, 0.85, 0.71, 0.68, 0.76, 0.93,
+];
+
 export default function FixedBottomPlayer({
   currentTrack,
   trackCount = 1,
@@ -47,7 +53,7 @@ export default function FixedBottomPlayer({
   isPlaying,
   currentTime,
   duration,
-  waveformPeaks,
+  waveformPeaks = DEFAULT_BOTTOM_WAVEFORM,
   volume,
   isFavorite,
   onTogglePlay,

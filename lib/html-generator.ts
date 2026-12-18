@@ -125,7 +125,16 @@ export function generateStandaloneWorshipHtml(
     })
     .join('\n');
 
-  const waveformBarsMarkup = session.waveformPeaks
+  const fallbackPeaks = [
+    0.48, 0.62, 0.71, 0.78, 0.64, 0.88, 0.72, 0.65, 0.9, 0.92,
+    0.84, 0.95, 0.75, 0.83, 0.58, 0.8, 0.85, 0.94, 0.79, 0.86,
+    0.9, 0.98, 0.92, 0.97, 1.0, 0.85, 0.71, 0.68, 0.76, 0.93,
+  ];
+  const peaksSource =
+    session.waveformPeaks && session.waveformPeaks.length > 0
+      ? session.waveformPeaks
+      : fallbackPeaks;
+  const waveformBarsMarkup = peaksSource
     .map((peak) => {
       const heightPx = Math.round(8 + peak * 22);
       return `<span class="waveform-bar flex-1 max-w-[4px] rounded-full bg-outline/80 dark:bg-[#3A332E]" style="height:${heightPx}px"></span>`;

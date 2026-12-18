@@ -37,6 +37,18 @@ export interface MedleyTrack {
   lyrics: string[];
 }
 
+export interface CoverCropSetting {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface WorshipCoverCrops {
+  hero?: CoverCropSetting;
+  card?: CoverCropSetting;
+  player?: CoverCropSetting;
+}
+
 export interface WorshipSession {
   id: string;
   slug: string;
@@ -54,7 +66,7 @@ export interface WorshipSession {
   recordedRelative: string;
   audioSrc: string;
   defaultDurationSec: number;
-  waveformPeaks: number[];
+  waveformPeaks?: number[];
   tracks: MedleyTrack[];
   ministry: {
     kicker: string;
@@ -63,6 +75,7 @@ export interface WorshipSession {
     imageUrl: string;
     bio: string;
   };
+  coverCrops?: WorshipCoverCrops;
   styleCategory: {
     kicker: string;
     name: string;
@@ -81,6 +94,27 @@ export interface WorshipSession {
     thumbnailUrl: string;
     videoUrl?: string;
     notes: string;
+  };
+}
+
+export function getCoverCropStyle(
+  crop?: CoverCropSetting | null,
+  defaultPosition = '50% 18%'
+): { objectPosition: string; transform?: string; transformOrigin?: string } {
+  if (!crop) {
+    return { objectPosition: defaultPosition };
+  }
+  const x = Number.isFinite(crop.x) ? Math.max(0, Math.min(100, crop.x)) : 50;
+  const y = Number.isFinite(crop.y) ? Math.max(0, Math.min(100, crop.y)) : 20;
+  const zoom = Number.isFinite(crop.zoom) ? Math.max(1, Math.min(2.5, crop.zoom)) : 1;
+  return {
+    objectPosition: `${x.toFixed(1)}% ${y.toFixed(1)}%`,
+    ...(zoom > 1.01
+      ? {
+          transform: `scale(${zoom.toFixed(2)})`,
+          transformOrigin: `${x.toFixed(1)}% ${y.toFixed(1)}%`,
+        }
+      : {}),
   };
 }
 
@@ -412,12 +446,6 @@ export const WORSHIP_SESSION: WorshipSession = {
   recordedRelative: 'Gravado há 2 anos',
   audioSrc: '/audio/sessao-louvor.mp3',
   defaultDurationSec: 617,
-  waveformPeaks: [
-    0.53, 0.63, 0.74, 0.76, 0.63, 0.89, 0.7, 0.67, 0.89, 0.91,
-    0.85, 0.96, 0.74, 0.84, 0.55, 0.82, 0.83, 0.95, 0.79, 0.85,
-    0.89, 0.99, 0.93, 0.99, 1.0, 0.84, 0.7, 0.66, 0.77, 0.94,
-    0.99, 0.64, 0.74, 0.85, 0.89, 0.64, 0.29, 0.33, 0.18, 0.26,
-  ],
   tracks: [
     {
       id: 'track-1',

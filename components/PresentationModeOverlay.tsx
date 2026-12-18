@@ -292,7 +292,7 @@ export default function PresentationModeOverlay({
       document.removeEventListener('mozfullscreenchange', onFsChange);
       document.removeEventListener('MSFullscreenChange', onFsChange);
     };
-  }, [open]);
+  }, [open, session.slug]);
 
   const handleToggleFullscreen = useCallback(async () => {
     if (getFullscreenElement()) {

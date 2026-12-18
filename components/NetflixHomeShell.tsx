@@ -29,6 +29,7 @@ import {
   computeRelativeDateLabel,
   isWithinLastWeek,
   classifyWorshipStyle,
+  getCoverCropStyle,
 } from '@/lib/worship-data';
 import {
   useSupabaseAccount,
@@ -75,6 +76,7 @@ interface SingerCoverImageProps {
   alt: string;
   singerName: string;
   className?: string;
+  imgStyle?: React.CSSProperties;
   priority?: boolean;
   onAspectDetected?: (orientation: 'portrait' | 'square' | 'landscape') => void;
 }
@@ -84,6 +86,7 @@ function SingerCoverImage({
   alt,
   singerName,
   className = 'w-full h-full object-cover',
+  imgStyle,
   priority = false,
   onAspectDetected,
 }: SingerCoverImageProps) {
@@ -117,6 +120,7 @@ function SingerCoverImage({
       referrerPolicy="no-referrer"
       loading={priority ? 'eager' : 'lazy'}
       decoding="async"
+      style={imgStyle}
       onLoad={(e) => {
         if (!onAspectDetected) return;
         const { naturalWidth, naturalHeight } = e.currentTarget;
@@ -283,7 +287,8 @@ function HeroSpotlight({
               alt={session.ministry.name}
               singerName={session.ministry.name}
               priority
-              className="w-full h-full object-cover object-top"
+              imgStyle={getCoverCropStyle(session.coverCrops?.hero, '50% 15%')}
+              className="w-full h-full object-cover"
             />
           </motion.div>
         </AnimatePresence>
@@ -566,7 +571,8 @@ function HeroSpotlight({
                       alt={`${session.ministry.name} — ${title}`}
                       singerName={session.ministry.name}
                       priority
-                      className="w-full h-full object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+                      imgStyle={getCoverCropStyle(session.coverCrops?.hero, '50% 15%')}
+                      className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent" />
 
@@ -635,6 +641,7 @@ function WorshipCoverCard({
           src={session.ministry.imageUrl}
           alt={`${session.ministry.name} — ${title}`}
           singerName={session.ministry.name}
+          imgStyle={getCoverCropStyle(session.coverCrops?.card, '50% 18%')}
           className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/10" />

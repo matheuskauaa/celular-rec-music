@@ -131,6 +131,8 @@ interface GlobalPlayerContextValue {
   ) => void;
   setVolume: (val: number) => void;
   toggleLoop: () => void;
+  presentationMode: boolean;
+  setPresentationMode: (active: boolean) => void;
   toggleFavorite: (targetSession?: WorshipSession) => Promise<void>;
   reshuffleQueue: () => void;
   moveQueue: (slug: string, direction: -1 | 1) => void;
@@ -172,6 +174,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const [duration, setDuration] = useState(0);
   const [volume, setVolumeState] = useState(0.9);
   const [isLooping, setIsLooping] = useState(false);
+  const [presentationMode, setPresentationModeState] = useState(false);
   const [catalogItems, setCatalogItems] = useState<CatalogNavItem[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [playerScrolledDown, setPlayerScrolledDown] = useState(false);
@@ -190,6 +193,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const pendingSeekSecRef = useRef<number | null>(null);
   const pendingAutoplayRef = useRef<boolean>(false);
   const isLoopingRef = useRef(false);
+  const presentationModeRef = useRef(false);
   const volumeRef = useRef(0.9);
   const viewRecordedSlugRef = useRef<string | null>(null);
   const playCountedRef = useRef(false);
@@ -204,6 +208,11 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const lastLocalFlushAtRef = useRef(0);
   const lastCloudFlushAtRef = useRef(0);
   const sessionCacheRef = useRef<Map<string, WorshipSession>>(new Map());
+
+  const setPresentationMode = useCallback((active: boolean) => {
+    presentationModeRef.current = active;
+    setPresentationModeState(active);
+  }, []);
 
   useEffect(() => {
     activeSessionRef.current = activeSession;
@@ -740,7 +749,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       opts: { navigateToPage?: boolean; keepPresentation?: boolean } = {}
     ) => {
       const shouldNavigate = opts.navigateToPage ?? Boolean(pathname?.startsWith('/p/'));
-      const keepPres = Boolean(opts.keepPresentation);
+      const keepPres =
+        typeof opts.keepPresentation === 'boolean'
+          ? opts.keepPresentation
+          : presentationModeRef.current;
       const keepFs =
         keepPres && (readPresentationFullscreenPref() || Boolean(getFullscreenElement()));
       if (keepFs) {
@@ -786,7 +798,13 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       if (step.wrappedToStart) {
         showToast('Lista aleatória concluída · Recomeçando do início');
       }
-      jumpToQueueItem(target, opts);
+      jumpToQueueItem(target, {
+        ...opts,
+        keepPresentation:
+          typeof opts.keepPresentation === 'boolean'
+            ? opts.keepPresentation
+            : presentationModeRef.current,
+      });
     },
     [catalogItems.length, jumpToQueueItem, nextStep, prevStep, showToast]
   );
@@ -799,7 +817,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       return;
     }
     if (catalogItems.length > 1) {
-      navigateWorship(1, { navigateToPage: Boolean(pathname?.startsWith('/p/')) });
+      navigateWorship(1, {
+        navigateToPage: Boolean(pathname?.startsWith('/p/')),
+        keepPresentation: presentationModeRef.current,
+      });
       return;
     }
     if (sess.tracks.length > 1) {
@@ -824,8 +845,12 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     );
 
     const isOnPlayerPage = Boolean(pathname?.startsWith('/p/'));
+    const keepPresentation = presentationModeRef.current;
     setTimeout(() => {
-      jumpToQueueItem(picked, { navigateToPage: isOnPlayerPage });
+      jumpToQueueItem(picked, {
+        navigateToPage: isOnPlayerPage,
+        keepPresentation,
+      });
     }, 650);
   }, [catalogItems, jumpToQueueItem, pathname, queueState, showToast]);
 
@@ -978,10 +1003,16 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       setIsPlaying(false);
     });
     navigator.mediaSession.setActionHandler('previoustrack', () =>
-      navigateWorship(-1, { navigateToPage: Boolean(pathname?.startsWith('/p/')) })
+      navigateWorship(-1, {
+        navigateToPage: Boolean(pathname?.startsWith('/p/')),
+        keepPresentation: presentationModeRef.current,
+      })
     );
     navigator.mediaSession.setActionHandler('nexttrack', () =>
-      navigateWorship(1, { navigateToPage: Boolean(pathname?.startsWith('/p/')) })
+      navigateWorship(1, {
+        navigateToPage: Boolean(pathname?.startsWith('/p/')),
+        keepPresentation: presentationModeRef.current,
+      })
     );
   }, [activeSession, attemptAudioPlay, currentTrack, navigateWorship, pathname]);
 
@@ -1052,6 +1083,8 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       jumpToQueueItem,
       setVolume,
       toggleLoop,
+      presentationMode,
+      setPresentationMode,
       toggleFavorite,
       reshuffleQueue,
       moveQueue,
@@ -1083,6 +1116,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       playNextInQueue,
       playSession,
       playerScrolledDown,
+      presentationMode,
       prevStep,
       prevTrack,
       primeSessionCache,
@@ -1092,6 +1126,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
       reshuffleQueue,
       seek,
       selectTrack,
+      setPresentationMode,
       setVolume,
       showToast,
       skipByTitle,
