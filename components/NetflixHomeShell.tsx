@@ -246,7 +246,6 @@ function DraggableRail({
   href,
   badge,
   isLite = false,
-  centerDesktop = false,
   innerClassName = 'flex gap-3.5 sm:gap-4',
 }: {
   children: ReactNode;
@@ -256,7 +255,6 @@ function DraggableRail({
   href?: string;
   badge?: ReactNode;
   isLite?: boolean;
-  centerDesktop?: boolean;
   innerClassName?: string;
 }) {
   const railRef = useRef<HTMLDivElement | null>(null);
@@ -266,7 +264,17 @@ function DraggableRail({
     startScrollLeft: 0,
     moved: false,
   });
-  const [isDragging, setIsDragging] = useState(false);
+
+  // Always guarantee every carousel starts from the left edge (scrollLeft = 0)
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    const raf = requestAnimationFrame(() => {
+      if (railRef.current) railRef.current.scrollLeft = 0;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   const scrollByDir = (dir: -1 | 1) => {
     const el = railRef.current;
@@ -285,20 +293,25 @@ function DraggableRail({
       startScrollLeft: el.scrollLeft,
       moved: false,
     };
-    setIsDragging(true);
 
     const onMouseMove = (moveEv: MouseEvent) => {
-      if (!dragStateRef.current.active || !railRef.current) return;
+      const target = railRef.current;
+      if (!dragStateRef.current.active || !target) return;
       const dx = moveEv.clientX - dragStateRef.current.startX;
-      if (Math.abs(dx) > 6) {
+      if (Math.abs(dx) > 5) {
         dragStateRef.current.moved = true;
+        target.style.cursor = 'grabbing';
       }
-      railRef.current.scrollLeft = dragStateRef.current.startScrollLeft - dx;
+      if (dragStateRef.current.moved) {
+        target.scrollLeft = dragStateRef.current.startScrollLeft - dx;
+      }
     };
 
     const onMouseUp = () => {
       dragStateRef.current.active = false;
-      setIsDragging(false);
+      if (railRef.current) {
+        railRef.current.style.cursor = '';
+      }
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
       if (dragStateRef.current.moved) {
@@ -369,21 +382,15 @@ function DraggableRail({
         </div>
       )}
 
-      {/* Rail wrapper — clean hard appearance without lateral fade gradients, horizontal-only scroll */}
+      {/* Fluid native momentum horizontal rail — always starts left, no scroll-snap lock */}
       <div className="relative max-w-7xl mx-auto w-full overflow-hidden">
         <div
           ref={railRef}
           onMouseDown={handleMouseDown}
           onClickCapture={handleClickCapture}
-          className={`overflow-x-auto overflow-y-hidden touch-pan-x no-scrollbar px-5 sm:px-6 lg:px-8 scroll-pl-5 sm:scroll-pl-6 lg:scroll-pl-8 pb-2 select-none ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab snap-x snap-mandatory'
-          }`}
+          className="rec-fluid-rail overflow-x-auto overflow-y-hidden no-scrollbar px-5 sm:px-6 lg:px-8 pb-2 select-none lg:cursor-grab"
         >
-          <div
-            className={`${innerClassName} ${
-              centerDesktop ? 'lg:justify-center lg:w-full' : 'w-max pr-5 sm:pr-6 lg:pr-8'
-            }`}
-          >
+          <div className={`${innerClassName} justify-start w-max pr-5 sm:pr-6 lg:pr-8`}>
             {children}
           </div>
         </div>
@@ -472,7 +479,7 @@ function HeroSpotlight({
   const [orientation, setOrientation] = useState<'portrait' | 'square' | 'landscape'>(
     'portrait'
   );
-  const dragStartXRef = useRef<number | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const dragMovedRef = useRef(false);
 
   const stepHero = useCallback(
@@ -514,15 +521,17 @@ function HeroSpotlight({
       ? 'aspect-square w-[320px] xl:w-[350px]'
       : 'aspect-[4/5] w-[285px] xl:w-[318px]';
 
-  const onDragStart = (clientX: number) => {
-    dragStartXRef.current = clientX;
+  const onDragStart = (clientX: number, clientY: number) => {
+    dragStartRef.current = { x: clientX, y: clientY };
     dragMovedRef.current = false;
   };
-  const onDragEnd = (clientX: number) => {
-    if (dragStartXRef.current === null) return;
-    const dx = clientX - dragStartXRef.current;
-    dragStartXRef.current = null;
-    if (Math.abs(dx) > 46) {
+  const onDragEnd = (clientX: number, clientY: number) => {
+    if (!dragStartRef.current) return;
+    const dx = clientX - dragStartRef.current.x;
+    const dy = clientY - dragStartRef.current.y;
+    dragStartRef.current = null;
+    // Only change slide when gesture is clearly horizontal (never hijack vertical page scroll)
+    if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       dragMovedRef.current = true;
       stepHero(dx < 0 ? 1 : -1);
       window.setTimeout(() => {
@@ -533,14 +542,20 @@ function HeroSpotlight({
 
   return (
     <section
-      onTouchStart={(e) => onDragStart(e.touches[0]?.clientX ?? 0)}
-      onTouchEnd={(e) => onDragEnd(e.changedTouches[0]?.clientX ?? 0)}
-      onMouseDown={(e) => {
-        if (e.button === 0) onDragStart(e.clientX);
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        if (t) onDragStart(t.clientX, t.clientY);
       }}
-      onMouseUp={(e) => onDragEnd(e.clientX)}
+      onTouchEnd={(e) => {
+        const t = e.changedTouches[0];
+        if (t) onDragEnd(t.clientX, t.clientY);
+      }}
+      onMouseDown={(e) => {
+        if (e.button === 0) onDragStart(e.clientX, e.clientY);
+      }}
+      onMouseUp={(e) => onDragEnd(e.clientX, e.clientY)}
       onMouseLeave={() => {
-        dragStartXRef.current = null;
+        dragStartRef.current = null;
       }}
       onClickCapture={(e) => {
         if (dragMovedRef.current) {
@@ -549,7 +564,7 @@ function HeroSpotlight({
           dragMovedRef.current = false;
         }
       }}
-      className="relative w-full overflow-hidden bg-[#0F0D0C] border-b border-black/15 dark:border-white/[0.06] select-none cursor-grab active:cursor-grabbing"
+      className="relative w-full overflow-hidden bg-[#0F0D0C] border-b border-black/15 dark:border-white/[0.06] select-none lg:cursor-grab lg:active:cursor-grabbing"
     >
       {/* Top Header kept intact */}
       <div className="absolute top-0 inset-x-0 z-30">
@@ -609,7 +624,7 @@ function HeroSpotlight({
         <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/80 pointer-events-none" />
         <div className="absolute inset-x-0 bottom-0 h-[62%] bg-gradient-to-t from-black/85 via-black/58 to-transparent pointer-events-none" />
 
-        <div className="relative z-10 w-full px-6 pb-6 pt-24 flex flex-col items-center text-center gap-3">
+        <div className="relative z-10 w-full px-6 sm:px-9 pb-7 pt-24 flex flex-col items-center text-center gap-3.5">
           <AnimatePresence mode="wait">
             <motion.div
               key={`mob-copy-${session.id}`}
@@ -617,9 +632,9 @@ function HeroSpotlight({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: isLite ? 1 : 0, y: isLite ? 0 : -6 }}
               transition={{ duration: isLite ? 0.1 : 0.3 }}
-              className="w-full max-w-[350px] flex flex-col items-center gap-3"
+              className="w-full max-w-[390px] flex flex-col items-center gap-3.5"
             >
-              <h1 className="font-display text-[27px] sm:text-[32px] leading-[1.05] tracking-wide uppercase text-white [text-wrap:balance] drop-shadow-[0_3px_18px_rgba(0,0,0,0.85)]">
+              <h1 className="font-display text-[25px] sm:text-[32px] leading-[1.09] tracking-[0.015em] uppercase text-white [text-wrap:balance] px-1.5 drop-shadow-[0_3px_18px_rgba(0,0,0,0.85)]">
                 <WorshipTitleParts parts={session.titleParts} />
               </h1>
 
@@ -890,6 +905,18 @@ function ContinueListeningSection({
   const [expandedSlug, setExpandedSlug] = useState<string | null>(null);
   const popupRailRef = useRef<HTMLDivElement | null>(null);
   const popupDragRef = useRef({ active: false, startX: 0, startScrollLeft: 0, moved: false });
+  const trayRef = useRef<HTMLDivElement | null>(null);
+  const trayDragRef = useRef({ active: false, startX: 0, startScrollLeft: 0, moved: false });
+
+  useEffect(() => {
+    const el = trayRef.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    const raf = requestAnimationFrame(() => {
+      if (trayRef.current) trayRef.current.scrollLeft = 0;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [items.length]);
 
   useEffect(() => {
     if (!expandedSlug) return;
@@ -946,44 +973,94 @@ function ContinueListeningSection({
     window.addEventListener('mouseup', onUp);
   };
 
-  return (
-    <DraggableRail
-      showHeader
-      title="Continue Ouvindo"
-      isLite={isLite}
-      innerClassName="w-full"
-    >
-      <div className="relative rounded-[24px] bg-[#EFEAE4] dark:bg-[#191614] border border-black/[0.06] dark:border-white/[0.08] p-2.5 sm:p-3 overflow-x-auto overflow-y-hidden touch-pan-x no-scrollbar">
-        <div className="flex items-center gap-2.5 sm:gap-3 w-max">
-          {items.map((item) => {
-            const pct = Math.min(
-              100,
-              Math.max(4, Math.round((item.positionSec / Math.max(1, item.durationSec)) * 100))
-            );
-            return (
-              <motion.button
-                key={`cont-thumb-${item.slug}`}
-                type="button"
-                whileTap={isLite ? undefined : { scale: 0.94 }}
-                onClick={() => setExpandedSlug(item.slug)}
-                aria-label={`Abrir ${item.title}`}
-                className="group relative shrink-0 w-[76px] sm:w-[96px] md:w-[110px] aspect-[3/4] rounded-[15px] overflow-hidden bg-[#1D1916] shadow-xs cursor-pointer focus:outline-none"
-              >
-                <SmartThumbImage
-                  src={item.imageUrl}
-                  alt={item.title}
-                  size="thumb"
-                  className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
-                />
-                <div className="absolute inset-x-0 bottom-0 h-1 bg-black/45">
-                  <div
-                    className="h-full bg-[#FF7A45]"
-                    style={{ width: `${pct}%` }}
+  const handleTrayMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !trayRef.current) return;
+    trayDragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: trayRef.current.scrollLeft,
+      moved: false,
+    };
+    const onMove = (ev: MouseEvent) => {
+      const target = trayRef.current;
+      if (!trayDragRef.current.active || !target) return;
+      const dx = ev.clientX - trayDragRef.current.startX;
+      if (Math.abs(dx) > 5) {
+        trayDragRef.current.moved = true;
+        target.style.cursor = 'grabbing';
+      }
+      if (trayDragRef.current.moved) {
+        target.scrollLeft = trayDragRef.current.startScrollLeft - dx;
+      }
+    };
+    const onUp = () => {
+      trayDragRef.current.active = false;
+      if (trayRef.current) trayRef.current.style.cursor = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (trayDragRef.current.moved) {
+        window.setTimeout(() => {
+          trayDragRef.current.moved = false;
+        }, 60);
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const sectionInner = (
+    <div className="flex flex-col gap-3.5">
+      <div className="px-5 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full flex items-center justify-between gap-3">
+        <h2 className="font-sans text-[22px] sm:text-[26px] font-extrabold tracking-[-0.025em] text-on-surface dark:text-[#F5F1ED] leading-tight truncate">
+          Continue Ouvindo
+        </h2>
+      </div>
+
+      {/* Single horizontal scroll container (zero nested scroll traps!) */}
+      <div className="px-5 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
+        <div
+          ref={trayRef}
+          onMouseDown={handleTrayMouseDown}
+          onClickCapture={(e) => {
+            if (trayDragRef.current.moved) {
+              e.preventDefault();
+              e.stopPropagation();
+              trayDragRef.current.moved = false;
+            }
+          }}
+          className="rec-fluid-rail relative rounded-[24px] bg-[#EFEAE4] dark:bg-[#191614] border border-black/[0.06] dark:border-white/[0.08] p-2.5 sm:p-3 overflow-x-auto overflow-y-hidden no-scrollbar select-none lg:cursor-grab"
+        >
+          <div className="flex items-center justify-start gap-2.5 sm:gap-3 w-max">
+            {items.map((item) => {
+              const pct = Math.min(
+                100,
+                Math.max(4, Math.round((item.positionSec / Math.max(1, item.durationSec)) * 100))
+              );
+              return (
+                <motion.button
+                  key={`cont-thumb-${item.slug}`}
+                  type="button"
+                  whileTap={isLite ? undefined : { scale: 0.94 }}
+                  onClick={() => setExpandedSlug(item.slug)}
+                  aria-label={`Abrir ${item.title}`}
+                  className="group relative shrink-0 w-[76px] sm:w-[96px] md:w-[110px] aspect-[3/4] rounded-[15px] overflow-hidden bg-[#1D1916] shadow-xs cursor-pointer focus:outline-none"
+                >
+                  <SmartThumbImage
+                    src={item.imageUrl}
+                    alt={item.title}
+                    size="thumb"
+                    className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
                   />
-                </div>
-              </motion.button>
-            );
-          })}
+                  <div className="absolute inset-x-0 bottom-0 h-1 bg-black/45">
+                    <div
+                      className="h-full bg-[#FF7A45]"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </motion.button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -1052,7 +1129,7 @@ function ContinueListeningSection({
                     popupDragRef.current.moved = false;
                   }
                 }}
-                className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-mandatory px-1 pb-2 cursor-grab active:cursor-grabbing select-none"
+                className="rec-fluid-rail flex gap-4 overflow-x-auto overflow-y-hidden no-scrollbar px-1 pb-2 lg:cursor-grab select-none"
               >
                 {items.map((item) => {
                   const sess = sessionMap.get(item.slug);
@@ -1092,7 +1169,20 @@ function ContinueListeningSection({
           </motion.div>
         )}
       </AnimatePresence>
-    </DraggableRail>
+    </div>
+  );
+
+  if (isLite) return sectionInner;
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 18 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.1 }}
+      transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+    >
+      {sectionInner}
+    </motion.section>
   );
 }
 
@@ -1852,13 +1942,12 @@ export default function NetflixHomeShell({
             </div>
           )}
 
-          {/* 5. OUÇA POR CULTOS (centered on desktop/notebook!) */}
+          {/* 5. OUÇA POR CULTOS (always starts at left edge!) */}
           {cultoTypes.length > 0 && (
             <DraggableRail
               showHeader
               title="Ouça por Cultos"
               isLite={isLite}
-              centerDesktop
               innerClassName="flex gap-3.5 sm:gap-4"
             >
               {cultoTypes.map((ct, idx) => {
@@ -1903,14 +1992,13 @@ export default function NetflixHomeShell({
             </DraggableRail>
           )}
 
-          {/* 7. MINISTROS (centered on desktop/notebook, slightly larger avatars!) */}
+          {/* 7. MINISTROS (always starts at left edge!) */}
           {ministers.length > 0 && (
             <DraggableRail
               showHeader
               title="Ministros"
               href="/busca?panel=ministries"
               isLite={isLite}
-              centerDesktop
               innerClassName="flex gap-5 sm:gap-7"
             >
               {ministers.map((m) => (

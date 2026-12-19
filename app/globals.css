@@ -66,6 +66,12 @@
   scrollbar-width: none;
 }
 
+.rec-fluid-rail {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: none;
+}
+
 @keyframes rec-marquee {
   0% {
     transform: translate3d(0, 0, 0);
