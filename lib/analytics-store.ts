@@ -126,3 +126,48 @@ export async function getAllWorshipViewStats(): Promise<
 
   return merged;
 }
+
+export async function getWeeklyTopSlugs(limit = 10): Promise<string[]> {
+  const weekAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const weekAgoIso = new Date(weekAgoMs).toISOString();
+  const scores = new Map<string, number>();
+
+  const viewsMap = await getAllWorshipViewStats();
+  for (const stat of Object.values(viewsMap)) {
+    const slug = stat.slug?.trim();
+    if (!slug) continue;
+    const viewedMs = Date.parse(stat.lastViewedAt || '') || 0;
+    // Weekly views carry full weight; older views carry light tie-breaker weight
+    const weight = viewedMs >= weekAgoMs ? 1 : 0.15;
+    scores.set(slug, (scores.get(slug) || 0) + Math.max(0, stat.viewCount || 0) * weight);
+  }
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from('device_listening_progress')
+        .select('slug, play_count, listen_seconds, updated_at')
+        .gte('updated_at', weekAgoIso);
+
+      if (Array.isArray(data)) {
+        for (const row of data) {
+          const slug = String(row.slug || '').trim();
+          if (!slug) continue;
+          const plays = Math.max(0, Number(row.play_count || 0));
+          const secBonus = Math.min(3, Number(row.listen_seconds || 0) / 180);
+          scores.set(slug, (scores.get(slug) || 0) + plays * 3 + secBonus);
+        }
+      }
+    } catch {
+      // Graceful fallback when Supabase is not configured or table absent
+    }
+  }
+
+  return Array.from(scores.entries())
+    .filter(([, score]) => score > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([slug]) => slug);
+}
+

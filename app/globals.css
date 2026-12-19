@@ -6,6 +6,10 @@
   --font-display: var(--font-anton), sans-serif;
   --font-condensed: var(--font-barlow-condensed), sans-serif;
   --font-sans: var(--font-dm-sans), sans-serif;
+  --font-editorial: var(--font-playfair), Georgia, serif;
+  --font-impact: var(--font-oswald), sans-serif;
+  --font-geo: var(--font-space-grotesk), sans-serif;
+  --font-script: var(--font-caveat), cursive;
 
   --color-surface: #FAF7F5;
   --color-surface-dim: #F2EDE9;
@@ -123,4 +127,29 @@ html[data-perf-mode="lite"] [class*="backdrop-blur"] {
   animation: rec-radio-wave 0.9s ease-in-out infinite;
   transform-origin: center bottom;
 }
+
+.rec-top10-number {
+  font-family: var(--font-anton), var(--font-oswald), sans-serif;
+  -webkit-text-stroke: 2.5px #c2410c;
+  color: rgba(255, 240, 230, 0.9);
+  paint-order: stroke fill;
+  line-height: 0.78;
+  filter: drop-shadow(0 6px 14px rgba(194, 65, 12, 0.18));
+}
+
+html.dark .rec-top10-number {
+  -webkit-text-stroke: 2.5px #ff7a45;
+  color: rgba(26, 17, 13, 0.92);
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.55));
+}
+
+@media (min-width: 640px) {
+  .rec-top10-number {
+    -webkit-text-stroke: 3.5px #c2410c;
+  }
+  html.dark .rec-top10-number {
+    -webkit-text-stroke: 3.5px #ff7a45;
+  }
+}
+
 

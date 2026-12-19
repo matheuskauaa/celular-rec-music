@@ -45,6 +45,7 @@ import {
 import { useGlobalPlayer } from './GlobalPlayerProvider';
 import {
   AppTopHeader,
+  SmartCoverImage,
   WorshipTitleParts,
   useLongPressWorship,
 } from './WorshipUIHelpers';
@@ -243,10 +244,12 @@ function SearchSongLink({
 
 interface SearchExplorerShellProps {
   initialSessions: WorshipSession[];
+  initialPanel?: ExplorerPanel;
 }
 
 export default function SearchExplorerShell({
   initialSessions,
+  initialPanel = 'overview',
 }: SearchExplorerShellProps) {
   const router = useRouter();
   const {
@@ -256,7 +259,7 @@ export default function SearchExplorerShell({
     openChurchModal,
   } = useGlobalPlayer();
   const [query, setQuery] = useState('');
-  const [activePanel, setActivePanel] = useState<ExplorerPanel>('overview');
+  const [activePanel, setActivePanel] = useState<ExplorerPanel>(initialPanel);
   const [selectedStyleBucket, setSelectedStyleBucket] = useState<string | null>(null);
 
   useEffect(() => {
@@ -362,21 +365,67 @@ export default function SearchExplorerShell({
   );
 
   const launchOrderedPlayback = useCallback(
-    (orderedSessions: WorshipSession[]) => {
+    (orderedSessions: WorshipSession[], startSlug?: string) => {
       if (orderedSessions.length === 0) return;
       const allNav = chronologicalDesc.map(toCatalogNavItem);
       const slugs = orderedSessions.map((s) => s.slug);
-      setCustomQueueOrder(slugs, allNav, slugs[0]);
-      playSession(orderedSessions[0], {
+      const chosenSlug =
+        startSlug && slugs.includes(startSlug) ? startSlug : slugs[0];
+      const chosenSession =
+        orderedSessions.find((s) => s.slug === chosenSlug) || orderedSessions[0];
+      setCustomQueueOrder(slugs, allNav, chosenSlug);
+      playSession(chosenSession, {
         autoplay: true,
         freshQueue: false,
       });
       router.push(
-        withAutoplayHref(orderedSessions[0].href, orderedSessions[0].slug, false)
+        withAutoplayHref(chosenSession.href, chosenSession.slug, false)
       );
     },
     [chronologicalDesc, playSession, router, toCatalogNavItem]
   );
+
+  // Recent worships grouped by culto (Culto de Ensino = Manhã, all others = Noite)
+  const recentServiceGroups = useMemo(() => {
+    const groups: {
+      key: string;
+      badgeLabel: string;
+      turno: 'Manhã' | 'Noite';
+      dateLabel: string;
+      sessions: WorshipSession[];
+    }[] = [];
+    const indexByKey = new Map<string, number>();
+
+    for (const s of chronologicalDesc) {
+      const badgeLabel = (s.badgeLabel || 'Culto ao Vivo').trim();
+      const normBadge = badgeLabel
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      const turno: 'Manhã' | 'Noite' = normBadge.includes('ensino')
+        ? 'Manhã'
+        : 'Noite';
+      const dateLabel = (s.recordedDate || '').trim();
+      const dateKey = (s.recordedIsoDate || dateLabel || s.slug).slice(0, 10);
+      const key = `${normBadge}::${dateKey}`;
+
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx !== undefined) {
+        groups[existingIdx].sessions.push(s);
+      } else {
+        indexByKey.set(key, groups.length);
+        groups.push({
+          key,
+          badgeLabel,
+          turno,
+          dateLabel,
+          sessions: [s],
+        });
+      }
+    }
+
+    return groups;
+  }, [chronologicalDesc]);
 
   // Prioritized search: 1º "Louvores" (exact title match first, then partial title, then metadata)
   // 2º "Nas letras" (lyric-only matches with matched excerpt). Groups are never mixed.
@@ -1239,62 +1288,91 @@ export default function SearchExplorerShell({
               </div>
             )}
 
-            {/* SUB-VIEW 4: NOVIDADES (Ordem cronológica do mais recente para o mais antigo + Botão Ouvir nessa ordem) */}
+            {/* SUB-VIEW 4: NOVIDADES (Agrupado por culto com Manhã/Noite + lista limpa seguindo ordem exata) */}
             {activePanel === 'recent' && (
-              <div className="rounded-3xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-4 sm:p-6 shadow-sm flex flex-col gap-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-outline/50 dark:border-[#2C2622]">
+              <div className="rounded-3xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-4 sm:p-6 shadow-sm flex flex-col gap-6">
+                <div className="flex flex-wrap items-end justify-between gap-3 pb-3 border-b border-outline/50 dark:border-[#2C2622]">
                   <div>
-                    <span className="font-condensed text-[11px] uppercase tracking-widest font-bold text-secondary dark:text-[#E85D24]">
-                      Ordem Cronológica · Mais Recente → Mais Antigo
-                    </span>
-                    <h2 className="font-display text-[24px] sm:text-[28px] uppercase text-on-surface dark:text-[#F5F1ED]">
-                      Novidades do Altar
+                    <h2 className="font-display text-[24px] sm:text-[28px] uppercase text-on-surface dark:text-[#F5F1ED] leading-tight">
+                      Novidades
                     </h2>
+                    <p className="font-sans text-[12.5px] text-on-surface-variant dark:text-[#A69D95] mt-0.5">
+                      Agrupado por culto do mais recente para o mais antigo
+                    </p>
                   </div>
 
                   {chronologicalDesc.length > 0 && (
                     <button
                       type="button"
                       onClick={() => launchOrderedPlayback(chronologicalDesc)}
-                      className="h-11 px-5 rounded-full bg-secondary dark:bg-[#D94E18] hover:opacity-95 text-white font-condensed text-[12px] uppercase tracking-wider font-bold inline-flex items-center justify-center gap-2 shadow-[0_8px_20px_-6px_rgba(194,65,12,0.5)] cursor-pointer shrink-0"
+                      className="h-9 px-3.5 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/60 dark:border-[#2C2622] hover:border-secondary dark:hover:border-[#E85D24] text-on-surface-variant dark:text-[#D9D1C9] hover:text-secondary dark:hover:text-[#FF8A5B] font-sans text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                     >
-                      <ListOrdered className="w-4 h-4" />
+                      <ListOrdered className="w-3.5 h-3.5" />
                       <span>Ouvir nesta ordem</span>
                     </button>
                   )}
                 </div>
 
-                <div className="divide-y divide-outline/40 dark:divide-[#2C2622]">
-                  {chronologicalDesc.map((s, idx) => (
-                    <SearchSongLink
-                      key={s.slug}
-                      session={s}
-                      rankIndex={idx}
-                      onPlay={(target) =>
-                        playSession(target, { autoplay: true, freshQueue: true })
-                      }
-                      onLongPressTrigger={openWorshipContextMenu}
-                      subtitle={
-                        <span>
-                          <strong className="font-medium text-on-surface/85 dark:text-[#D9D1C9]">
-                            {s.ministry.name}
-                          </strong>{' '}
-                          · {s.recordedDate} · {getRelativeLabel(s)}
-                        </span>
-                      }
-                      rightSlot={
-                        <div className="flex items-center gap-3 shrink-0">
-                          <span className="hidden sm:inline-flex items-center gap-1 font-condensed text-[12px] text-on-surface-variant dark:text-[#A69D95] tabular-nums">
-                            <Clock className="w-3.5 h-3.5 text-secondary dark:text-[#E85D24]" />
-                            {formatTime(resolveSessionDurationSec(s))}
+                <div className="flex flex-col gap-7">
+                  {recentServiceGroups.map((group) => (
+                    <div key={group.key} className="flex flex-col gap-2">
+                      <div className="flex items-baseline justify-between gap-3 pb-1.5 border-b border-outline/35 dark:border-[#2C2622]/80">
+                        <h3 className="font-sans text-[17px] sm:text-[18px] font-bold tracking-tight text-on-surface dark:text-[#F5F1ED] truncate">
+                          {group.badgeLabel}{' '}
+                          <span className="font-medium text-on-surface-variant dark:text-[#A69D95]">
+                            ({group.turno})
                           </span>
-                          <div className="w-9 h-9 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] flex items-center justify-center text-secondary dark:text-[#E85D24] group-hover:bg-secondary dark:group-hover:bg-[#D94E18] group-hover:text-white group-hover:border-transparent transition-colors">
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                          </div>
-                        </div>
-                      }
-                      className="group py-3.5 flex items-center gap-3.5 hover:bg-surface-container-low/40 dark:hover:bg-[#221D1A]/40 -mx-2 px-2 rounded-2xl transition-colors select-none"
-                    />
+                          {group.dateLabel && (
+                            <span className="font-medium text-on-surface-variant dark:text-[#A69D95]">
+                              {' '}· {group.dateLabel}
+                            </span>
+                          )}
+                        </h3>
+                        <span className="font-sans text-[12px] font-medium text-on-surface-variant dark:text-[#A69D95] whitespace-nowrap shrink-0 tabular-nums">
+                          ({group.sessions.length}{' '}
+                          {group.sessions.length === 1 ? 'louvor' : 'louvores'})
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col divide-y divide-outline/30 dark:divide-[#2C2622]/60">
+                        {group.sessions.map((s) => (
+                          <button
+                            key={s.slug}
+                            type="button"
+                            onClick={() =>
+                              launchOrderedPlayback(chronologicalDesc, s.slug)
+                            }
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              openWorshipContextMenu(s);
+                            }}
+                            className="group w-full py-2.5 px-1.5 -mx-1.5 rounded-xl flex items-center gap-3.5 text-left hover:bg-surface-container-low/60 dark:hover:bg-[#221D1A]/70 transition-colors cursor-pointer"
+                          >
+                            <div className="w-12 h-12 rounded-lg overflow-hidden bg-[#1D1916] shrink-0 ring-1 ring-black/[0.06] dark:ring-white/[0.08]">
+                              <SmartCoverImage
+                                src={s.ministry.imageUrl}
+                                alt={s.titleParts.join(' + ')}
+                                size="thumb"
+                                className="w-full h-full object-cover object-top"
+                              />
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <p className="font-sans text-[14.5px] sm:text-[15px] font-bold text-on-surface dark:text-[#F5F1ED] leading-snug line-clamp-2 group-hover:text-secondary dark:group-hover:text-[#FF8A5B] transition-colors">
+                                <WorshipTitleParts parts={s.titleParts} />
+                              </p>
+                              <p className="font-sans text-[12.5px] text-on-surface-variant dark:text-[#A69D95] truncate mt-0.5">
+                                {s.ministry.name}
+                              </p>
+                            </div>
+
+                            <span className="font-sans text-[13px] font-medium text-on-surface-variant dark:text-[#A69D95] tabular-nums shrink-0 pl-2">
+                              {formatTime(resolveSessionDurationSec(s))}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>

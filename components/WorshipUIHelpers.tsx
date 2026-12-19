@@ -58,14 +58,15 @@ export function SmartCoverImage({
   imgStyle?: React.CSSProperties;
   onAspectDetected?: (orientation: 'portrait' | 'square' | 'landscape') => void;
 }) {
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
   const [inView, setInView] = useState(priority);
 
   useEffect(() => {
     if (priority || inView) return;
-    const el = imgRef.current;
+    const el = containerRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
       setInView(true);
       return;
@@ -85,49 +86,76 @@ export function SmartCoverImage({
 
   const resolvedSrc = getSizedImageUrl(src, size);
   const useLogoFallback = !resolvedSrc || failedSrc === resolvedSrc;
+  const isImageReady = !useLogoFallback && inView && loadedSrc === resolvedSrc;
 
-  if (useLogoFallback && logoFailed) {
+  if (useLogoFallback) {
     return (
-      <div className="w-full h-full bg-[#1C1613] flex items-center justify-center">
-        <Church className="w-7 h-7 text-[#E85D24]" />
+      <div
+        ref={containerRef}
+        className="w-full h-full bg-[#1C1613] flex items-center justify-center"
+      >
+        {logoFailed ? (
+          <Church className="w-6 h-6 text-[#E85D24]" />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={CHURCH_LOGO_URL}
+            alt={alt}
+            referrerPolicy="no-referrer"
+            decoding="async"
+            onError={() => setLogoFailed(true)}
+            className="w-[46%] h-[46%] max-w-[68px] max-h-[68px] object-contain rounded-full opacity-80"
+          />
+        )}
       </div>
     );
   }
 
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      ref={imgRef}
-      src={useLogoFallback ? CHURCH_LOGO_URL : inView ? resolvedSrc : CHURCH_LOGO_URL}
-      alt={alt}
-      referrerPolicy="no-referrer"
-      loading={priority ? 'eager' : 'lazy'}
-      decoding="async"
-      fetchPriority={priority ? 'high' : 'low'}
-      style={useLogoFallback || !inView ? { objectPosition: '50% 50%' } : imgStyle}
-      onLoad={(e) => {
-        if (useLogoFallback || !inView) return;
-        const { naturalWidth, naturalHeight } = e.currentTarget;
-        if (!naturalWidth || !naturalHeight) {
-          setFailedSrc(resolvedSrc);
-          return;
-        }
-        if (onAspectDetected) {
-          const ratio = naturalWidth / naturalHeight;
-          if (ratio > 1.2) onAspectDetected('landscape');
-          else if (ratio >= 0.85) onAspectDetected('square');
-          else onAspectDetected('portrait');
-        }
-      }}
-      onError={() => {
-        if (useLogoFallback) {
-          setLogoFailed(true);
-        } else {
-          setFailedSrc(resolvedSrc);
-        }
-      }}
-      className={className}
-    />
+    <div ref={containerRef} className="relative w-full h-full bg-[#1C1613] flex items-center justify-center overflow-hidden">
+      {!isImageReady && !logoFailed && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={CHURCH_LOGO_URL}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          decoding="async"
+          onError={() => setLogoFailed(true)}
+          className="absolute w-[46%] h-[46%] max-w-[68px] max-h-[68px] object-contain rounded-full opacity-75 pointer-events-none"
+        />
+      )}
+      {inView && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={resolvedSrc}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'low'}
+          style={imgStyle}
+          onLoad={(e) => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            if (!naturalWidth || !naturalHeight) {
+              setFailedSrc(resolvedSrc);
+              return;
+            }
+            setLoadedSrc(resolvedSrc);
+            if (onAspectDetected) {
+              const ratio = naturalWidth / naturalHeight;
+              if (ratio > 1.2) onAspectDetected('landscape');
+              else if (ratio >= 0.85) onAspectDetected('square');
+              else onAspectDetected('portrait');
+            }
+          }}
+          onError={() => setFailedSrc(resolvedSrc)}
+          className={`${className} transition-opacity duration-200 ${
+            isImageReady ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+    </div>
   );
 }
 

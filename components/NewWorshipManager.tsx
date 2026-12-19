@@ -440,11 +440,23 @@ export default function NewWorshipManager({
       for (const tr of s.tracks || []) {
         const tTitle = (tr.title || '').trim();
         const tArtist = (tr.artist || '').trim();
-        if (tTitle && tArtist && !songAuthorMap.has(tTitle.toLowerCase())) {
-          songAuthorMap.set(tTitle.toLowerCase(), {
+        const tLyrics = Array.isArray(tr.lyrics)
+          ? tr.lyrics.join('\n').trim()
+          : '';
+        if (!tTitle) continue;
+        const key = tTitle.toLowerCase();
+        const existing = songAuthorMap.get(key) as
+          | { title: string; artist: string; lyrics: string }
+          | undefined;
+        if (!existing) {
+          songAuthorMap.set(key, {
             title: tTitle,
             artist: tArtist,
-          });
+            lyrics: tLyrics,
+          } as { title: string; artist: string });
+        } else {
+          if (!existing.artist && tArtist) existing.artist = tArtist;
+          if (!existing.lyrics && tLyrics) existing.lyrics = tLyrics;
         }
       }
 
@@ -806,12 +818,19 @@ export default function NewWorshipManager({
     setTracks((prev) =>
       prev.map((tr, i) => {
         if (i !== idx) return tr;
-        const match = catalogInsights.songAuthorMap.get(nextTitle.trim().toLowerCase());
-        const shouldFillAuthor = Boolean(match && !tr.artist.trim());
+        const match = catalogInsights.songAuthorMap.get(
+          nextTitle.trim().toLowerCase()
+        ) as { title: string; artist: string; lyrics?: string } | undefined;
+        const shouldFillAuthor = Boolean(match?.artist && !tr.artist.trim());
+        const shouldFillLyrics = Boolean(
+          match?.lyrics?.trim() && !tr.lyricsText.trim()
+        );
         return {
           ...tr,
           title: nextTitle,
           artist: shouldFillAuthor && match ? match.artist : tr.artist,
+          lyricsText:
+            shouldFillLyrics && match?.lyrics ? match.lyrics : tr.lyricsText,
         };
       })
     );
@@ -1578,9 +1597,44 @@ export default function NewWorshipManager({
                           </div>
 
                           <div>
-                            <label className="block text-[11px] text-white/50 mb-1">
-                              Letra da música (uma linha por verso)
-                            </label>
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <label className="block text-[11px] text-white/50">
+                                Letra da música (uma linha por verso)
+                              </label>
+                              {(() => {
+                                const match = catalogInsights.songAuthorMap.get(
+                                  tr.title.trim().toLowerCase()
+                                ) as
+                                  | { title: string; artist: string; lyrics?: string }
+                                  | undefined;
+                                const savedLyrics = match?.lyrics?.trim() || '';
+                                if (!savedLyrics) return null;
+                                if (tr.lyricsText.trim() === savedLyrics) {
+                                  return (
+                                    <span className="text-[10.5px] font-medium text-emerald-400">
+                                      Letra já puxada do catálogo
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setTracks((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx
+                                            ? { ...item, lyricsText: savedLyrics }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    className="text-[10.5px] font-semibold text-[#FF8A5B] hover:underline cursor-pointer"
+                                  >
+                                    Usar letra salva
+                                  </button>
+                                );
+                              })()}
+                            </div>
                             <textarea
                               rows={4}
                               value={tr.lyricsText}

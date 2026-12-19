@@ -31,38 +31,26 @@ export function detectDevicePerfMode(): EffectivePerfMode {
     );
   if (isSmartTv) return 'lite';
 
-  // User prefers reduced motion in OS
-  try {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      return 'lite';
-    }
-  } catch {
-    // Ignore matchMedia errors
-  }
-
-  // Slow network or Data Saver mode
+  // Explicit Data Saver or ultra-slow 2G network only
   const conn = nav.connection;
   if (conn?.saveData) return 'lite';
   if (
     conn?.effectiveType &&
-    ['slow-2g', '2g', '3g'].includes(conn.effectiveType.toLowerCase())
+    ['slow-2g', '2g'].includes(conn.effectiveType.toLowerCase())
   ) {
     return 'lite';
   }
 
-  // Real hardware capability signals (no hardcoded device model lists)
+  // Real low-spec hardware signals only (avoids false positives on Windows PCs
+  // where Chrome caps deviceMemory at 4GB/8GB or OS reduced-motion is enabled)
   const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
   const cores =
     typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : null;
 
-  let weakSignals = 0;
-  if (mem !== null && mem <= 3) weakSignals += 2;
-  else if (mem !== null && mem <= 4) weakSignals += 1;
+  if (mem !== null && mem <= 2) return 'lite';
+  if (mem !== null && mem <= 3 && cores !== null && cores <= 2) return 'lite';
+  if (mem === null && cores !== null && cores <= 2) return 'lite';
 
-  if (cores !== null && cores <= 2) weakSignals += 2;
-  else if (cores !== null && cores <= 4) weakSignals += 1;
-
-  if (weakSignals >= 2) return 'lite';
   return 'ultra';
 }
 

@@ -69,7 +69,7 @@ function OnboardingModalContent({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedKeys.length === 0) {
+    if (forceOpen && selectedKeys.length === 0) {
       setErrorMsg('Selecione pelo menos um cantor para continuar.');
       return;
     }
@@ -80,7 +80,14 @@ function OnboardingModalContent({
       if (cleanName) {
         await renameDeviceProfile(cleanName);
       }
-      savePreferredSingers(selectedKeys);
+      if (forceOpen) {
+        savePreferredSingers(selectedKeys);
+      } else {
+        const existingPrefs = readPreferredSingers();
+        if (!existingPrefs || existingPrefs.length === 0) {
+          savePreferredSingers(uniqueSingers.map((s) => s.key));
+        }
+      }
       markOnboardingV2Done();
       onSaved();
     } finally {
@@ -113,113 +120,120 @@ function OnboardingModalContent({
           id="onboarding-v2-title"
           className="font-display text-[23px] leading-tight tracking-wide uppercase text-on-surface dark:text-[#F5F1ED]"
         >
-          {forceOpen ? 'Suas Preferências' : 'Personalize sua experiência'}
+          {forceOpen ? 'Preferências de Cantores' : 'Como podemos te chamar?'}
         </h2>
         <p className="font-sans text-[12.5px] text-on-surface-variant dark:text-[#A69D95] mt-1 leading-relaxed">
-          Toque nas fotos para escolher os cantores que aparecerão na rádio, reprodução automática e filas.
+          {forceOpen
+            ? 'Toque nas fotos para escolher os cantores que aparecerão na rádio, reprodução automática e filas.'
+            : 'Digite seu nome para personalizar seu perfil neste dispositivo. Depois você pode ajustar seus cantores favoritos nas configurações da sua conta.'}
         </p>
 
         <form onSubmit={(e) => void handleSave(e)} className="mt-4 flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="onboarding-name-input"
-              className="font-condensed text-[11px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95]"
-            >
-              Seu nome
-            </label>
-            <input
-              id="onboarding-name-input"
-              type="text"
-              value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
-              placeholder="Digite seu nome"
-              maxLength={60}
-              className="w-full h-11 px-3.5 rounded-2xl bg-surface-container-low dark:bg-[#12100E] border border-outline/70 dark:border-[#2C2622] focus:border-secondary dark:focus:border-[#E85D24] text-[14px] font-medium text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/60 dark:placeholder:text-[#A69D95]/50 focus:outline-none"
-            />
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-condensed text-[11px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95]">
-                Cantores preferidos ({selectedKeys.length}/{uniqueSingers.length})
-              </span>
-              {deselectedKeys.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setDeselectedKeys([]);
-                  }}
-                  className="font-sans text-[11.5px] font-semibold text-secondary dark:text-[#E85D24] hover:underline cursor-pointer"
-                >
-                  Selecionar todos
-                </button>
-              )}
+          {!forceOpen && (
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="onboarding-name-input"
+                className="font-condensed text-[11px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95]"
+              >
+                Seu nome
+              </label>
+              <input
+                id="onboarding-name-input"
+                type="text"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                placeholder="Digite seu nome"
+                maxLength={60}
+                autoFocus
+                className="w-full h-11 px-3.5 rounded-2xl bg-surface-container-low dark:bg-[#12100E] border border-outline/70 dark:border-[#2C2622] focus:border-secondary dark:focus:border-[#E85D24] text-[14px] font-medium text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/60 dark:placeholder:text-[#A69D95]/50 focus:outline-none"
+              />
             </div>
+          )}
 
-            {/* 3-column Apple-style rounded photo grid */}
-            <div className="grid grid-cols-3 gap-2.5">
-              {uniqueSingers.map((singer) => {
-                const isSelected = !deselectedSet.has(singer.key);
-                const thumbUrl = singer.imageUrl
-                  ? getSizedImageUrl(singer.imageUrl, 'thumb')
-                  : CHURCH_LOGO_URL;
-
-                return (
+          {forceOpen && (
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-condensed text-[11px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95]">
+                  Cantores preferidos ({selectedKeys.length}/{uniqueSingers.length})
+                </span>
+                {deselectedKeys.length > 0 && (
                   <button
-                    key={singer.key}
                     type="button"
-                    onClick={() => toggleSinger(singer.key)}
-                    aria-pressed={isSelected}
-                    className="group flex flex-col items-center gap-1.5 text-center cursor-pointer focus:outline-none"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setDeselectedKeys([]);
+                    }}
+                    className="font-sans text-[11.5px] font-semibold text-secondary dark:text-[#E85D24] hover:underline cursor-pointer"
                   >
-                    <div
-                      className={`relative w-full aspect-square rounded-2xl overflow-hidden bg-[#191614] transition-all duration-200 ${
-                        isSelected
-                          ? 'ring-2 ring-secondary dark:ring-[#E85D24] scale-[1]'
-                          : 'opacity-45 grayscale scale-[0.95] ring-1 ring-outline/40 dark:ring-white/10'
-                      }`}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={thumbUrl}
-                        alt={singer.name}
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        decoding="async"
-                        onError={(e) => {
-                          if (e.currentTarget.src !== CHURCH_LOGO_URL) {
-                            e.currentTarget.src = CHURCH_LOGO_URL;
-                          }
-                        }}
-                        className="w-full h-full object-cover object-top"
-                      />
+                    Selecionar todos
+                  </button>
+                )}
+              </div>
 
-                      <span
-                        className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center shadow-sm transition-colors ${
+              {/* 3-column Apple-style rounded photo grid */}
+              <div className="grid grid-cols-3 gap-2.5">
+                {uniqueSingers.map((singer) => {
+                  const isSelected = !deselectedSet.has(singer.key);
+                  const thumbUrl = singer.imageUrl
+                    ? getSizedImageUrl(singer.imageUrl, 'thumb')
+                    : CHURCH_LOGO_URL;
+
+                  return (
+                    <button
+                      key={singer.key}
+                      type="button"
+                      onClick={() => toggleSinger(singer.key)}
+                      aria-pressed={isSelected}
+                      className="group flex flex-col items-center gap-1.5 text-center cursor-pointer focus:outline-none"
+                    >
+                      <div
+                        className={`relative w-full aspect-square rounded-2xl overflow-hidden bg-[#191614] transition-all duration-200 ${
                           isSelected
-                            ? 'bg-secondary dark:bg-[#E85D24] text-white'
-                            : 'bg-black/45 text-white/70 border border-white/30'
+                            ? 'ring-2 ring-secondary dark:ring-[#E85D24] scale-[1]'
+                            : 'opacity-45 grayscale scale-[0.95] ring-1 ring-outline/40 dark:ring-white/10'
                         }`}
                       >
-                        <Check className="w-3.5 h-3.5" strokeWidth={2.8} />
-                      </span>
-                    </div>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={thumbUrl}
+                          alt={singer.name}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => {
+                            if (e.currentTarget.src !== CHURCH_LOGO_URL) {
+                              e.currentTarget.src = CHURCH_LOGO_URL;
+                            }
+                          }}
+                          className="w-full h-full object-cover object-top"
+                        />
 
-                    <span
-                      className={`font-sans text-[11px] leading-tight line-clamp-2 font-semibold ${
-                        isSelected
-                          ? 'text-on-surface dark:text-[#F5F1ED]'
-                          : 'text-on-surface-variant/65 dark:text-[#A69D95]/65 line-through'
-                      }`}
-                    >
-                      {singer.name}
-                    </span>
-                  </button>
-                );
-              })}
+                        <span
+                          className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center shadow-sm transition-colors ${
+                            isSelected
+                              ? 'bg-secondary dark:bg-[#E85D24] text-white'
+                              : 'bg-black/45 text-white/70 border border-white/30'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5" strokeWidth={2.8} />
+                        </span>
+                      </div>
+
+                      <span
+                        className={`font-sans text-[11px] leading-tight line-clamp-2 font-semibold ${
+                          isSelected
+                            ? 'text-on-surface dark:text-[#F5F1ED]'
+                            : 'text-on-surface-variant/65 dark:text-[#A69D95]/65 line-through'
+                        }`}
+                      >
+                        {singer.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           {errorMsg && (
             <p className="font-sans text-[12px] font-medium text-red-600 dark:text-red-400">
@@ -233,7 +247,11 @@ function OnboardingModalContent({
               disabled={saving}
               className="flex-1 h-11 rounded-2xl bg-secondary dark:bg-[#D94E18] text-white font-sans text-[13.5px] font-bold hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
             >
-              {saving ? 'Salvando...' : 'Salvar preferências'}
+              {saving
+                ? 'Salvando...'
+                : forceOpen
+                  ? 'Salvar preferências'
+                  : 'Continuar'}
             </button>
             <button
               type="button"
