@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Bell, BellRing, Church, Mic2, Play, X, Calendar, ArrowLeft } from 'lucide-react';
+import { Bell, BellRing, Church, Info, Mic2, Play, X, Calendar, ArrowLeft } from 'lucide-react';
 import {
   ChurchRecado,
   formatRecadoCountdown,
@@ -528,10 +528,12 @@ export function ChurchCalendarCard({
 export function ChurchCalendarOverlay({
   recados,
   onSelectRecado,
+  onOpenChurchInfo,
   onClose,
 }: {
   recados: ChurchRecado[];
   onSelectRecado: (recado: ChurchRecado) => void;
+  onOpenChurchInfo?: () => void;
   onClose: () => void;
 }) {
   const [nowMs] = useState(() => Date.now());
@@ -567,6 +569,17 @@ export function ChurchCalendarOverlay({
               </h2>
             </div>
           </div>
+
+          {onOpenChurchInfo && (
+            <button
+              type="button"
+              onClick={onOpenChurchInfo}
+              className="h-9 px-3.5 rounded-full bg-white/[0.14] hover:bg-white/[0.22] backdrop-blur-xl border border-white/30 text-white font-sans text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Info className="w-3.5 h-3.5 text-white/90" />
+              <span>Saiba mais</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -600,12 +613,14 @@ export default function ChurchNoticeBanner({
   unlimited = false,
   onDismiss,
   onPlayTargetPlaylist,
+  onOpenChurchInfo,
 }: {
   recado: ChurchRecado;
   allRecados: ChurchRecado[];
   unlimited?: boolean;
   onDismiss: () => void;
   onPlayTargetPlaylist: (recado: ChurchRecado) => void;
+  onOpenChurchInfo?: () => void;
 }) {
   const [activeRecado, setActiveRecado] = useState<ChurchRecado>(recado);
   const [isUnlimited, setIsUnlimited] = useState<boolean>(unlimited);
@@ -704,6 +719,7 @@ export default function ChurchNoticeBanner({
     return (
       <ChurchCalendarOverlay
         recados={allRecados}
+        onOpenChurchInfo={onOpenChurchInfo}
         onClose={() => setShowCalendar(false)}
         onSelectRecado={(selected) => {
           setActiveRecado(selected);

@@ -24,7 +24,7 @@ import {
   Disc3,
   Star,
   ListPlus,
-  Church,
+  Calendar,
   MapPin,
   Instagram,
   ExternalLink,
@@ -1405,7 +1405,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     ? [
         { id: 'principal', label: 'Principal', href: '/', Icon: Home },
         { id: 'busca', label: 'Busca', href: '/busca', Icon: Search },
-        { id: 'agenda', label: 'Agenda', href: '/busca?panel=agenda', Icon: Church },
+        { id: 'agenda', label: 'Agenda', href: '/busca?panel=agenda', Icon: Calendar },
         { id: 'radio', label: 'Rádio', href: '/radio', Icon: Radio },
         { id: 'conta', label: 'Conta', href: '/conta', Icon: User },
       ]
@@ -1920,7 +1920,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => setChurchModalOpen(false)}
-            className="fixed inset-0 z-[130] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            className="fixed inset-0 z-[170] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <motion.div
               initial={{ y: 36, opacity: 0 }}
@@ -2052,11 +2052,12 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         onClose={() => setPreferencesModalOpen(false)}
       />
 
-      {/* Church Calendar ("Semana da Igreja") overlay triggered by the center Church icon in the dock */}
+      {/* Church Calendar ("Semana da Igreja") overlay triggered by the center Calendar icon in the dock */}
       <AnimatePresence>
         {calendarOverlayOpen && (
           <ChurchCalendarOverlay
             recados={churchRecados}
+            onOpenChurchInfo={openChurchModal}
             onClose={() => setCalendarOverlayOpen(false)}
             onSelectRecado={(selected) => {
               setCalendarOverlayOpen(false);
@@ -2077,6 +2078,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
             recado={activeNoticeBanner.recado}
             allRecados={churchRecados}
             unlimited={activeNoticeBanner.unlimited}
+            onOpenChurchInfo={openChurchModal}
             onDismiss={handleDismissNoticeBanner}
             onPlayTargetPlaylist={handlePlayNoticePlaylist}
           />

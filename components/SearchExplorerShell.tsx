@@ -1506,6 +1506,16 @@ export default function SearchExplorerShell({
                     'Ordem cronológica do culto mais recente para o mais antigo'}
                 </p>
               </div>
+
+              {activePanel === 'agenda' && (
+                <button
+                  type="button"
+                  onClick={openChurchModal}
+                  className="h-9 px-3.5 rounded-full bg-[#ECE5DF] dark:bg-[#221D1A] border border-outline/40 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] font-sans text-[12px] font-semibold inline-flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition-all cursor-pointer shrink-0 whitespace-nowrap mt-0.5"
+                >
+                  <span>Saiba mais</span>
+                </button>
+              )}
             </div>
 
             {/* SUB-VIEW AGENDA DA IGREJA (cards horizontais estilo referência, mais próximos primeiro) */}
@@ -2055,6 +2065,7 @@ export default function SearchExplorerShell({
             recado={selectedRecadoBanner}
             allRecados={recados}
             unlimited
+            onOpenChurchInfo={openChurchModal}
             onDismiss={() => setSelectedRecadoBanner(null)}
             onPlayTargetPlaylist={handlePlayNoticePlaylist}
           />
