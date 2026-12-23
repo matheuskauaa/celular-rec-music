@@ -26,11 +26,9 @@ import {
 import { AnimatePresence } from 'motion/react';
 import {
   ChurchRecado,
-  formatRecadoShortWeekday,
-  getRecadoPalette,
   getUpcomingRecados,
 } from '@/lib/recados-types';
-import ChurchNoticeBanner from './ChurchNoticeBanner';
+import ChurchNoticeBanner, { ChurchCalendarCard } from './ChurchNoticeBanner';
 import {
   WorshipSession,
   PlayerThemeMode,
@@ -1510,13 +1508,13 @@ export default function SearchExplorerShell({
               </div>
             </div>
 
-            {/* SUB-VIEW AGENDA DA IGREJA (somente recados futuros) */}
+            {/* SUB-VIEW AGENDA DA IGREJA (cards horizontais estilo referência, mais próximos primeiro) */}
             {(activePanel === 'agenda' ||
               (activePanel === 'calendar' && upcomingRecados.length > 0)) && (
               <div className="flex flex-col gap-3">
                 {activePanel === 'calendar' && (
                   <h2 className="font-sans text-[16px] font-bold text-on-surface dark:text-[#F5F1ED]">
-                    Próximos cultos na igreja
+                    Semana da Igreja
                   </h2>
                 )}
                 {upcomingRecados.length === 0 ? (
@@ -1527,47 +1525,14 @@ export default function SearchExplorerShell({
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 sm:gap-4">
-                    {upcomingRecados.map((item) => {
-                      const palette = getRecadoPalette(item.palettePreset);
-                      return (
-                        <button
-                          key={`agenda-card-${item.id}`}
-                          type="button"
-                          onClick={() => setSelectedRecadoBanner(item)}
-                          className="group text-left rounded-2xl overflow-hidden bg-white dark:bg-[#191614] border border-outline/50 dark:border-[#2C2622] hover:border-secondary transition-all cursor-pointer active:scale-[0.97]"
-                        >
-                          <div
-                            className="relative aspect-[3/4] w-full overflow-hidden"
-                            style={{ backgroundColor: palette.secondary }}
-                          >
-                            {item.imageUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={item.imageUrl}
-                                alt={item.title}
-                                referrerPolicy="no-referrer"
-                                loading="lazy"
-                                className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-white/75">
-                                <Calendar className="w-8 h-8" />
-                              </div>
-                            )}
-                          </div>
-                          <div className="p-3">
-                            <p className="font-sans text-[13.5px] font-bold text-on-surface dark:text-[#F5F1ED] truncate">
-                              {item.prefixLabel ? `${item.prefixLabel} ` : ''}
-                              {item.title}
-                            </p>
-                            <p className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate mt-0.5 tabular-nums">
-                              {formatRecadoShortWeekday(item, nowTs ?? undefined)}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <div className="max-w-[540px] w-full flex flex-col gap-4">
+                    {upcomingRecados.map((item) => (
+                      <ChurchCalendarCard
+                        key={`agenda-card-${item.id}`}
+                        recado={item}
+                        onClick={() => setSelectedRecadoBanner(item)}
+                      />
+                    ))}
                   </div>
                 )}
               </div>

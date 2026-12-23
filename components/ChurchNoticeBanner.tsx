@@ -6,9 +6,12 @@ import { Bell, BellRing, Church, Mic2, Play, X, Calendar, ArrowLeft } from 'luci
 import {
   ChurchRecado,
   formatRecadoCountdown,
+  formatRecadoGlassLabel,
   formatRecadoShortWeekday,
+  getRecadoCropImgStyle,
   getRecadoDayBannerText,
   getRecadoPalette,
+  getRecadoWeekdayLowercase,
   getTrackingClass,
   getUpcomingRecados,
   parseRecadoTimestamp,
@@ -120,11 +123,13 @@ export function ChurchBannerVisual({
   onOpenCalendar?: () => void;
 }) {
   const palette = getRecadoPalette(recado.palettePreset);
+  const bottomBgColor = recado.customBgColor || palette.secondary;
   const topLabel = getRecadoDayBannerText(recado, nowMs);
   const countdown = formatRecadoCountdown(recado, nowMs);
   const shortWhen = formatRecadoShortWeekday(recado, nowMs);
   const trackingClass = getTrackingClass(recado.titleTracking);
   const coverSrc = recado.imageUrl?.trim() || CHURCH_LOGO_URL;
+  const cropStyle = getRecadoCropImgStyle(recado.bannerCrop);
 
   const titleScale = compactPreview ? 0.72 : 1;
   const effectiveTitlePx = Math.round(
@@ -139,16 +144,17 @@ export function ChurchBannerVisual({
       className={`relative w-full h-full overflow-hidden flex flex-col justify-between select-none ${
         compactPreview ? 'rounded-[28px]' : ''
       }`}
-      style={{ backgroundColor: palette.secondary }}
+      style={{ backgroundColor: bottomBgColor }}
     >
-      {/* Background image (sharp top -> blurred bottom transition like attached mockup) */}
+      {/* Background image (sharp top -> blurred bottom transition with custom zoom & X/Y crop) */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={coverSrc}
         alt={recado.title}
         referrerPolicy="no-referrer"
         decoding="sync"
-        className="absolute inset-0 w-full h-full object-cover object-center"
+        style={cropStyle}
+        className="absolute inset-0 w-full h-full object-cover"
       />
 
       {/* Progressive blur layer covering lower half seamlessly */}
@@ -165,11 +171,13 @@ export function ChurchBannerVisual({
       {/* Gentle top black gradient for crisp "Amanhã tem culto" / "Hoje tem culto" */}
       <div className="absolute inset-x-0 top-0 h-[28%] bg-gradient-to-b from-black/55 via-black/22 to-transparent pointer-events-none" />
 
-      {/* Atmospheric bottom tint matching chosen palette */}
+      {/* Atmospheric bottom tint matching custom chosen color or palette */}
       <div
         className="absolute inset-x-0 bottom-0 h-[62%] pointer-events-none"
         style={{
-          background: `linear-gradient(to top, ${palette.secondary}E8 0%, ${palette.primary}55 48%, transparent 100%)`,
+          background: recado.customBgColor
+            ? `linear-gradient(to top, ${bottomBgColor}F2 0%, ${bottomBgColor}99 42%, transparent 100%)`
+            : `linear-gradient(to top, ${bottomBgColor}E8 0%, ${palette.primary}55 48%, transparent 100%)`,
         }}
       />
 
@@ -231,18 +239,22 @@ export function ChurchBannerVisual({
           </h2>
         </div>
 
-        {/* Preacher glass pill */}
-        {recado.preacher && (
-          <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/16 backdrop-blur-xl border border-white/28 text-white text-[12.5px] font-sans font-medium shadow-sm">
-            <Mic2 className="w-3.5 h-3.5 text-white/90 shrink-0" />
-            <span>{recado.preacher}</span>
-          </div>
-        )}
+        {/* Side-by-side glass pills: Singer/Preacher & Day/Time */}
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+          {recado.preacher && (
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/16 backdrop-blur-xl border border-white/28 text-white text-[12px] sm:text-[12.5px] font-sans font-semibold shadow-sm whitespace-nowrap">
+              <Mic2 className="w-3.5 h-3.5 text-white/90 shrink-0" />
+              <span>{recado.preacher}</span>
+            </div>
+          )}
 
-        {/* Time & day */}
-        <span className="font-sans text-[14px] font-semibold text-white/95 tracking-wide tabular-nums drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]">
-          {shortWhen}
-        </span>
+          {shortWhen && (
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/16 backdrop-blur-xl border border-white/28 text-white text-[12px] sm:text-[12.5px] font-sans font-semibold shadow-sm whitespace-nowrap tabular-nums">
+              <Calendar className="w-3.5 h-3.5 text-white/90 shrink-0" />
+              <span>{shortWhen}</span>
+            </div>
+          )}
+        </div>
 
         {/* Inline reminder toast */}
         <AnimatePresence>
@@ -353,6 +365,91 @@ export function ChurchBannerVisual({
   );
 }
 
+export function ChurchCalendarCard({
+  recado,
+  onClick,
+  compactPreview = false,
+}: {
+  recado: ChurchRecado;
+  onClick?: () => void;
+  compactPreview?: boolean;
+}) {
+  const palette = getRecadoPalette(recado.palettePreset);
+  const bgColor = recado.customBgColor || palette.secondary;
+  const coverSrc = recado.imageUrl?.trim() || CHURCH_LOGO_URL;
+  const cropStyle = getRecadoCropImgStyle(recado.calendarCrop);
+  const glassLabel = formatRecadoGlassLabel(recado);
+  const weekdayLower = getRecadoWeekdayLowercase(recado);
+
+  const inner = (
+    <div
+      className={`group relative w-full ${
+        compactPreview
+          ? 'aspect-[16/9.6] rounded-[24px]'
+          : 'aspect-[16/9.4] sm:aspect-[16/8.6] rounded-[28px]'
+      } overflow-hidden shadow-[0_16px_38px_-14px_rgba(0,0,0,0.55)] border border-white/15 select-none`}
+      style={{ backgroundColor: bgColor }}
+    >
+      {/* Adapted photo with zoom & X/Y framing */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={coverSrc}
+        alt={glassLabel || recado.title}
+        referrerPolicy="no-referrer"
+        loading={compactPreview ? 'eager' : 'lazy'}
+        style={cropStyle}
+        className="absolute inset-0 w-full h-full object-cover"
+      />
+
+      {/* Subtle legibility washes */}
+      <div className="absolute inset-x-0 top-0 h-[40%] bg-gradient-to-b from-black/45 via-black/15 to-transparent pointer-events-none" />
+      <div
+        className="absolute inset-x-0 bottom-0 h-[62%] pointer-events-none"
+        style={{
+          background: `linear-gradient(to top, ${bgColor}B8 0%, rgba(0,0,0,0.28) 45%, transparent 100%)`,
+        }}
+      />
+
+      {/* Top-left discrete glass pill: Subtítulo + Título */}
+      {glassLabel && (
+        <div className="absolute top-3.5 left-3.5 sm:top-4 sm:left-4 z-10 max-w-[82%] px-3.5 py-1.5 rounded-full bg-white/18 backdrop-blur-xl border border-white/30 shadow-sm">
+          <span className="font-sans text-[12px] sm:text-[13px] font-semibold text-white tracking-tight truncate block drop-shadow-[0_1px_4px_rgba(0,0,0,0.35)]">
+            {glassLabel}
+          </span>
+        </div>
+      )}
+
+      {/* Giant bottom-cropped translucent lowercase weekday matching reference */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-x-2.5 sm:inset-x-4 -bottom-[0.17em] z-10 pointer-events-none flex items-end justify-center overflow-hidden"
+      >
+        <span
+          className={`font-sans font-extrabold lowercase text-white/62 leading-[0.82] tracking-[-0.045em] whitespace-nowrap drop-shadow-[0_4px_16px_rgba(0,0,0,0.28)] ${
+            compactPreview
+              ? 'text-[52px]'
+              : 'text-[clamp(56px,17vw,112px)]'
+          }`}
+        >
+          {weekdayLower}
+        </span>
+      </div>
+    </div>
+  );
+
+  if (!onClick) return inner;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full text-left cursor-pointer active:scale-[0.98] transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-white/75 rounded-[28px]"
+    >
+      {inner}
+    </button>
+  );
+}
+
 export function ChurchCalendarOverlay({
   recados,
   onSelectRecado,
@@ -376,7 +473,7 @@ export function ChurchCalendarOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Semana da Igreja"
-      className="fixed inset-0 z-[155] bg-black/82 backdrop-blur-xl flex flex-col overflow-hidden"
+      className="fixed inset-0 z-[155] bg-[#0B0A09]/92 backdrop-blur-2xl flex flex-col overflow-hidden"
     >
       <div className="pt-safe px-5 pt-5 pb-4 flex items-center justify-between gap-3 border-b border-white/10">
         <div className="flex items-center gap-3 min-w-0">
@@ -392,14 +489,11 @@ export function ChurchCalendarOverlay({
             <h2 className="font-display text-[24px] leading-none uppercase tracking-wide text-white truncate">
               Semana da Igreja
             </h2>
-            <p className="font-sans text-[12px] text-white/65 mt-0.5">
-              Toque em um evento para abrir o recado completo
-            </p>
           </div>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 py-6 pb-safe">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 pb-24 pb-safe">
         {upcoming.length === 0 ? (
           <div className="max-w-md mx-auto py-16 text-center flex flex-col items-center gap-3 text-white/75">
             <Calendar className="w-8 h-8 text-[#FF8A5B]" />
@@ -408,41 +502,14 @@ export function ChurchCalendarOverlay({
             </p>
           </div>
         ) : (
-          <div className="max-w-4xl mx-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {upcoming.map((item) => {
-              const palette = getRecadoPalette(item.palettePreset);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectRecado(item)}
-                  className="group text-left rounded-2xl overflow-hidden bg-white/[0.06] border border-white/12 hover:border-white/35 transition-all cursor-pointer active:scale-96"
-                >
-                  <div
-                    className="relative aspect-[3/4] w-full overflow-hidden"
-                    style={{ backgroundColor: palette.secondary }}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={item.imageUrl || CHURCH_LOGO_URL}
-                      alt={item.title}
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                    />
-                  </div>
-                  <div className="p-3 bg-[#171412]/90">
-                    <p className="font-sans text-[13px] font-bold text-white truncate">
-                      {item.prefixLabel ? `${item.prefixLabel} ` : ''}
-                      {item.title}
-                    </p>
-                    <p className="font-sans text-[11.5px] text-white/60 truncate mt-0.5 tabular-nums">
-                      {formatRecadoShortWeekday(item, nowMs)}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
+          <div className="max-w-[460px] sm:max-w-[540px] mx-auto flex flex-col gap-4 sm:gap-5">
+            {upcoming.map((item) => (
+              <ChurchCalendarCard
+                key={item.id}
+                recado={item}
+                onClick={() => onSelectRecado(item)}
+              />
+            ))}
           </div>
         )}
       </div>

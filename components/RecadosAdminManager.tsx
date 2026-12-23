@@ -18,6 +18,9 @@ import {
   Eye,
   Smartphone,
   Laptop,
+  Move,
+  RotateCcw,
+  CalendarDays,
 } from 'lucide-react';
 import {
   WorshipSession,
@@ -25,14 +28,21 @@ import {
 } from '@/lib/worship-data';
 import {
   ChurchRecado,
+  DEFAULT_RECADO_CROP,
   RECADO_EVENT_PRESETS,
   RECADO_PALETTE_PRESETS,
+  RecadoImageCrop,
   RecadoPlaylistKind,
   RecadoTitleTracking,
+  formatRecadoGlassLabel,
   formatRecadoShortWeekday,
+  getRecadoCropImgStyle,
   getRecadoPalette,
+  getRecadoWeekdayLowercase,
+  normalizeRecadoCrop,
 } from '@/lib/recados-types';
-import { ChurchBannerVisual } from './ChurchNoticeBanner';
+import { ChurchBannerVisual, ChurchCalendarCard } from './ChurchNoticeBanner';
+import { CHURCH_LOGO_URL } from './WorshipUIHelpers';
 
 function getNextWeekdayIso(targetDay: number): string {
   const d = new Date();
@@ -47,8 +57,175 @@ function getOffsetIso(daysFromToday: number): string {
   return toIsoDateString(d);
 }
 
+function DraggableCropEditor({
+  label,
+  hint,
+  imageUrl,
+  bgColor,
+  crop,
+  aspectClass,
+  overlayContent,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  imageUrl: string;
+  bgColor: string;
+  crop: RecadoImageCrop;
+  aspectClass: string;
+  overlayContent?: React.ReactNode;
+  onChange: (next: RecadoImageCrop) => void;
+}) {
+  const safeCrop = normalizeRecadoCrop(crop);
+  const src = imageUrl.trim() || CHURCH_LOGO_URL;
+  const imgStyle = getRecadoCropImgStyle(safeCrop);
+  const [dragging, setDragging] = useState(false);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const container = e.currentTarget;
+    container.setPointerCapture(e.pointerId);
+    setDragging(true);
+    const rect = container.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialPosX = safeCrop.posX;
+    const initialPosY = safeCrop.posY;
+    const sensitivity = Math.max(0.6, 1.35 / safeCrop.zoom);
+
+    const handleMove = (ev: PointerEvent) => {
+      const dxPct = ((ev.clientX - startX) / Math.max(1, rect.width)) * 100 * sensitivity;
+      const dyPct = ((ev.clientY - startY) / Math.max(1, rect.height)) * 100 * sensitivity;
+      onChange({
+        ...safeCrop,
+        posX: Number(Math.max(0, Math.min(100, initialPosX - dxPct)).toFixed(1)),
+        posY: Number(Math.max(0, Math.min(100, initialPosY - dyPct)).toFixed(1)),
+      });
+    };
+
+    const handleUp = () => {
+      setDragging(false);
+      container.removeEventListener('pointermove', handleMove);
+      container.removeEventListener('pointerup', handleUp);
+      container.removeEventListener('pointercancel', handleUp);
+    };
+
+    container.addEventListener('pointermove', handleMove);
+    container.addEventListener('pointerup', handleUp);
+    container.addEventListener('pointercancel', handleUp);
+  };
+
+  return (
+    <div className="rounded-xl bg-[#0E0E12] border border-white/10 p-3.5 flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-[12px] font-bold text-white flex items-center gap-1.5">
+            <Move className="w-3.5 h-3.5 text-[#E85D24]" />
+            <span>{label}</span>
+          </p>
+          <p className="text-[11px] text-white/45 mt-0.5">{hint}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onChange({ ...DEFAULT_RECADO_CROP })}
+          title="Centralizar"
+          className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-white/70 text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+        >
+          <RotateCcw className="w-3 h-3" />
+          <span>Resetar</span>
+        </button>
+      </div>
+
+      <div
+        onPointerDown={handlePointerDown}
+        style={{ backgroundColor: bgColor }}
+        className={`relative w-full ${aspectClass} rounded-2xl overflow-hidden border ${
+          dragging ? 'border-[#E85D24] cursor-grabbing' : 'border-white/15 cursor-grab'
+        } touch-none select-none`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={src}
+          alt={label}
+          draggable={false}
+          referrerPolicy="no-referrer"
+          style={imgStyle}
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+        />
+        {overlayContent}
+        <div className="absolute top-2.5 right-2.5 z-20 px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md text-[10px] font-semibold text-white/90 tabular-nums pointer-events-none">
+          {Math.round(safeCrop.zoom * 100)}%
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <label className="flex flex-col gap-1 text-[10.5px] text-white/60">
+          <span className="flex justify-between">
+            <span>Zoom</span>
+            <span className="text-white tabular-nums">{Math.round(safeCrop.zoom * 100)}%</span>
+          </span>
+          <input
+            type="range"
+            min={1}
+            max={2.5}
+            step={0.05}
+            value={safeCrop.zoom}
+            onChange={(e) =>
+              onChange({ ...safeCrop, zoom: Number(e.target.value) })
+            }
+            className="accent-[#E85D24]"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1 text-[10.5px] text-white/60">
+          <span className="flex justify-between">
+            <span>Posição X</span>
+            <span className="text-white tabular-nums">{Math.round(safeCrop.posX)}%</span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={safeCrop.posX}
+            onChange={(e) =>
+              onChange({ ...safeCrop, posX: Number(e.target.value) })
+            }
+            className="accent-[#E85D24]"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1 text-[10.5px] text-white/60">
+          <span className="flex justify-between">
+            <span>Posição Y</span>
+            <span className="text-white tabular-nums">{Math.round(safeCrop.posY)}%</span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={safeCrop.posY}
+            onChange={(e) =>
+              onChange({ ...safeCrop, posY: Number(e.target.value) })
+            }
+            className="accent-[#E85D24]"
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
 function createDraftRecado(existing?: ChurchRecado): ChurchRecado {
-  if (existing) return { ...existing, playlistTarget: { ...existing.playlistTarget } };
+  if (existing) {
+    return {
+      ...existing,
+      playlistTarget: { ...existing.playlistTarget },
+      bannerCrop: normalizeRecadoCrop(existing.bannerCrop),
+      calendarCrop: normalizeRecadoCrop(existing.calendarCrop),
+    };
+  }
   return {
     id: `rec-${Date.now()}`,
     prefixLabel: 'Culto de',
@@ -61,6 +238,9 @@ function createDraftRecado(existing?: ChurchRecado): ChurchRecado {
     showBannerOnPlay: true,
     playlistTarget: { kind: 'culto', value: 'Culto de Avivamento' },
     palettePreset: 'avivamento',
+    customBgColor: undefined,
+    bannerCrop: { ...DEFAULT_RECADO_CROP },
+    calendarCrop: { ...DEFAULT_RECADO_CROP },
     titleFontSizePx: 48,
     subtitleSizePx: 16,
     titleTracking: 'normal',
@@ -79,7 +259,9 @@ export default function RecadosAdminManager({
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<ChurchRecado>(() => createDraftRecado());
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [previewDevice, setPreviewDevice] = useState<'mobile' | 'desktop'>('mobile');
+  const [previewDevice, setPreviewDevice] = useState<
+    'mobile' | 'desktop' | 'calendar'
+  >('mobile');
   const [syncing, setSyncing] = useState(false);
   const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{
@@ -616,13 +798,18 @@ export default function RecadosAdminManager({
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {RECADO_PALETTE_PRESETS.map((p) => {
-                      const active = draft.palettePreset === p.id;
+                      const active =
+                        !draft.customBgColor && draft.palettePreset === p.id;
                       return (
                         <button
                           key={p.id}
                           type="button"
                           onClick={() =>
-                            setDraft((prev) => ({ ...prev, palettePreset: p.id }))
+                            setDraft((prev) => ({
+                              ...prev,
+                              palettePreset: p.id,
+                              customBgColor: undefined,
+                            }))
                           }
                           className={`h-11 px-3 rounded-xl border flex items-center gap-2 text-[12px] font-semibold cursor-pointer transition-all ${
                             active
@@ -637,6 +824,130 @@ export default function RecadosAdminManager({
                       );
                     })}
                   </div>
+
+                  {/* Custom bottom color picker below banner photo */}
+                  <div className="mt-1 rounded-xl bg-[#0E0E12] border border-white/10 p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-bold text-white">
+                        Cor personalizada abaixo do banner
+                      </p>
+                      <p className="text-[11px] text-white/45">
+                        Escolha qualquer cor para combinar com a arte do culto.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="relative w-9 h-9 rounded-xl overflow-hidden border border-white/25 cursor-pointer shrink-0">
+                        <input
+                          type="color"
+                          value={
+                            draft.customBgColor ||
+                            getRecadoPalette(draft.palettePreset).secondary
+                          }
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              customBgColor: e.target.value.toUpperCase(),
+                            }))
+                          }
+                          aria-label="Escolher cor personalizada do banner"
+                          className="w-12 h-12 -m-1.5 cursor-pointer"
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        value={
+                          draft.customBgColor ||
+                          getRecadoPalette(draft.palettePreset).secondary
+                        }
+                        onChange={(e) => {
+                          const v = e.target.value.trim();
+                          if (/^#[0-9a-fA-F]{0,6}$/.test(v)) {
+                            setDraft((prev) => ({
+                              ...prev,
+                              customBgColor:
+                                v.length === 7 ? v.toUpperCase() : prev.customBgColor,
+                            }));
+                          }
+                        }}
+                        className="w-24 h-9 px-2.5 rounded-lg bg-[#16161B] border border-white/15 text-white text-[12px] font-mono uppercase focus:outline-none focus:border-[#E85D24]"
+                      />
+                      {draft.customBgColor && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              customBgColor: undefined,
+                            }))
+                          }
+                          className="h-9 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-white/75 cursor-pointer"
+                        >
+                          Usar paleta
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Interactive Drag & Zoom Framing Editors */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <DraggableCropEditor
+                    label="Enquadrar Banner Principal"
+                    hint="Arraste a imagem e ajuste o zoom"
+                    imageUrl={draft.imageUrl}
+                    bgColor={
+                      draft.customBgColor ||
+                      getRecadoPalette(draft.palettePreset).secondary
+                    }
+                    crop={normalizeRecadoCrop(draft.bannerCrop)}
+                    aspectClass="aspect-[9/14] max-w-[210px] mx-auto"
+                    overlayContent={
+                      <>
+                        <div className="absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-black/65 via-black/25 to-transparent pointer-events-none" />
+                        <div className="absolute inset-x-2 bottom-2.5 text-center pointer-events-none">
+                          <span className="text-[10px] text-white/80 font-semibold block">
+                            {draft.prefixLabel}
+                          </span>
+                          <span className="font-display text-[18px] uppercase text-white leading-none">
+                            {draft.title}
+                          </span>
+                        </div>
+                      </>
+                    }
+                    onChange={(next) =>
+                      setDraft((prev) => ({ ...prev, bannerCrop: next }))
+                    }
+                  />
+
+                  <DraggableCropEditor
+                    label="Enquadrar Card do Calendário"
+                    hint="Arraste para posicionar no menu da igreja"
+                    imageUrl={draft.imageUrl}
+                    bgColor={
+                      draft.customBgColor ||
+                      getRecadoPalette(draft.palettePreset).secondary
+                    }
+                    crop={normalizeRecadoCrop(draft.calendarCrop)}
+                    aspectClass="aspect-[16/9.6]"
+                    overlayContent={
+                      <>
+                        <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/55 to-transparent pointer-events-none" />
+                        <div className="absolute top-2.5 left-2.5 max-w-[78%] px-2.5 py-1 rounded-full bg-white/20 backdrop-blur-md border border-white/30 pointer-events-none">
+                          <span className="text-[10px] font-semibold text-white truncate block">
+                            {formatRecadoGlassLabel(draft)}
+                          </span>
+                        </div>
+                        <div className="absolute inset-x-1 -bottom-[0.17em] flex justify-center overflow-hidden pointer-events-none">
+                          <span className="font-sans font-extrabold lowercase text-[38px] leading-[0.82] tracking-[-0.04em] text-white/62 whitespace-nowrap">
+                            {getRecadoWeekdayLowercase(draft)}
+                          </span>
+                        </div>
+                      </>
+                    }
+                    onChange={(next) =>
+                      setDraft((prev) => ({ ...prev, calendarCrop: next }))
+                    }
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1038,23 +1349,44 @@ export default function RecadosAdminManager({
               <Laptop className="w-3.5 h-3.5" />
               <span>Notebook</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setPreviewDevice('calendar')}
+              className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                previewDevice === 'calendar'
+                  ? 'bg-white text-[#111115]'
+                  : 'bg-white/[0.06] text-white/65'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>Calendário</span>
+            </button>
           </div>
 
-          <div
-            className={`border border-white/15 rounded-[30px] p-1.5 bg-[#0A0807] shadow-2xl transition-all ${
-              previewDevice === 'mobile'
-                ? 'w-[290px] h-[560px]'
-                : 'w-full max-w-[420px] h-[540px]'
-            }`}
-          >
-            <ChurchBannerVisual
-              recado={draft}
-              nowMs={nowMs}
-              canClose
-              isUnlimited
-              compactPreview
-            />
-          </div>
+          {previewDevice === 'calendar' ? (
+            <div className="w-full max-w-[380px] rounded-[30px] p-4 bg-[#0A0807] border border-white/15 shadow-2xl flex flex-col gap-3">
+              <span className="font-display text-[18px] uppercase text-white/90 tracking-wide px-1">
+                Semana da Igreja
+              </span>
+              <ChurchCalendarCard recado={draft} compactPreview />
+            </div>
+          ) : (
+            <div
+              className={`border border-white/15 rounded-[30px] p-1.5 bg-[#0A0807] shadow-2xl transition-all ${
+                previewDevice === 'mobile'
+                  ? 'w-[290px] h-[560px]'
+                  : 'w-full max-w-[420px] h-[540px]'
+              }`}
+            >
+              <ChurchBannerVisual
+                recado={draft}
+                nowMs={nowMs}
+                canClose
+                isUnlimited
+                compactPreview
+              />
+            </div>
+          )}
         </div>
       </div>
     </section>

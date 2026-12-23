@@ -60,12 +60,14 @@ import {
 } from '@/lib/listening-store';
 import FirstVisitOnboardingModal from './FirstVisitOnboardingModal';
 import ChurchNoticeBanner, {
+  ChurchCalendarOverlay,
   hasSeenBannerToday,
   markBannerSeenToday,
 } from './ChurchNoticeBanner';
 import {
   ChurchRecado,
   getNextBannerRecadoWithin24h,
+  getUpcomingRecados,
 } from '@/lib/recados-types';
 import { classifyWorshipStyle } from '@/lib/worship-data';
 import {
@@ -232,11 +234,22 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const lastCloudFlushAtRef = useRef(0);
   const sessionCacheRef = useRef<Map<string, WorshipSession>>(new Map());
   const [churchRecados, setChurchRecados] = useState<ChurchRecado[]>([]);
+  const [calendarOverlayOpen, setCalendarOverlayOpen] = useState(false);
+  const [recadoNowTs, setRecadoNowTs] = useState<number | null>(null);
   const [activeNoticeBanner, setActiveNoticeBanner] = useState<{
     recado: ChurchRecado;
     pendingPlay?: { session: WorshipSession; opts: PlaySessionOptions };
     unlimited: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setRecadoNowTs(Date.now()));
+    const interval = window.setInterval(() => setRecadoNowTs(Date.now()), 60_000);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearInterval(interval);
+    };
+  }, []);
 
   // Fetch church notices & preload closest 24h banner image immediately
   useEffect(() => {
@@ -1364,14 +1377,44 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     ]
   );
 
-  const activeNavTab: 'principal' | 'busca' | 'radio' | 'conta' =
-    pathname === '/busca' || pathname?.startsWith('/cantor')
-      ? 'busca'
-      : pathname === '/radio'
-        ? 'radio'
-        : pathname === '/conta'
-          ? 'conta'
-          : 'principal';
+  const hasUpcomingRecados = useMemo(
+    () =>
+      recadoNowTs === null
+        ? false
+        : getUpcomingRecados(churchRecados, recadoNowTs).length > 0,
+    [churchRecados, recadoNowTs]
+  );
+
+  const activeNavTab: 'principal' | 'busca' | 'agenda' | 'radio' | 'conta' =
+    calendarOverlayOpen
+      ? 'agenda'
+      : pathname === '/busca' || pathname?.startsWith('/cantor')
+        ? 'busca'
+        : pathname === '/radio'
+          ? 'radio'
+          : pathname === '/conta'
+            ? 'conta'
+            : 'principal';
+
+  const navTabs: {
+    id: 'principal' | 'busca' | 'agenda' | 'radio' | 'conta';
+    label: string;
+    href: string;
+    Icon: typeof Home;
+  }[] = hasUpcomingRecados
+    ? [
+        { id: 'principal', label: 'Principal', href: '/', Icon: Home },
+        { id: 'busca', label: 'Busca', href: '/busca', Icon: Search },
+        { id: 'agenda', label: 'Agenda', href: '/busca?panel=agenda', Icon: Church },
+        { id: 'radio', label: 'Rádio', href: '/radio', Icon: Radio },
+        { id: 'conta', label: 'Conta', href: '/conta', Icon: User },
+      ]
+    : [
+        { id: 'principal', label: 'Principal', href: '/', Icon: Home },
+        { id: 'busca', label: 'Busca', href: '/busca', Icon: Search },
+        { id: 'radio', label: 'Rádio', href: '/radio', Icon: Radio },
+        { id: 'conta', label: 'Conta', href: '/conta', Icon: User },
+      ];
 
   return (
     <GlobalPlayerContext.Provider value={contextValue}>
@@ -1668,11 +1711,13 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
               )}
             </AnimatePresence>
 
-            {/* PILL 2: Glassmorphic 4-Tab Navigation Menu (Principal | Busca | Rádio | Conta) */}
+            {/* PILL 2: Glassmorphic 4-Tab (or 5-Tab with center Church icon when recados exist) Navigation Menu */}
             {isTabRoute && (
               <nav
                 aria-label="Navegação principal"
-                className="pointer-events-auto relative grid grid-cols-4 items-center gap-1 p-1.5 rounded-full overflow-hidden bg-[#F3EFEA]/80 dark:bg-[#1C1917]/82 backdrop-blur-xl backdrop-saturate-150 border border-white/75 dark:border-white/15 shadow-[0_14px_38px_-10px_rgba(26,24,23,0.25),inset_0_1px_1px_rgba(255,255,255,0.85)] dark:shadow-[0_18px_42px_-10px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.12)]"
+                className={`pointer-events-auto relative grid ${
+                  hasUpcomingRecados ? 'grid-cols-5' : 'grid-cols-4'
+                } items-center gap-1 p-1.5 rounded-full overflow-hidden bg-[#F3EFEA]/80 dark:bg-[#1C1917]/82 backdrop-blur-xl backdrop-saturate-150 border border-white/75 dark:border-white/15 shadow-[0_14px_38px_-10px_rgba(26,24,23,0.25),inset_0_1px_1px_rgba(255,255,255,0.85)] dark:shadow-[0_18px_42px_-10px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.12)]`}
               >
                 {/* Specular liquid-glass inner sheen */}
                 <div
@@ -1680,14 +1725,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                   className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(ellipse_at_50%_25%,rgba(255,255,255,0.7),transparent_70%)] dark:bg-[radial-gradient(ellipse_at_50%_25%,rgba(255,255,255,0.08),transparent_70%)]"
                 />
 
-                {(
-                  [
-                    { id: 'principal', label: 'Principal', href: '/', Icon: Home },
-                    { id: 'busca', label: 'Busca', href: '/busca', Icon: Search },
-                    { id: 'radio', label: 'Rádio', href: '/radio', Icon: Radio },
-                    { id: 'conta', label: 'Conta', href: '/conta', Icon: User },
-                  ] as const
-                ).map((tab) => {
+                {navTabs.map((tab) => {
                   const isActive = activeNavTab === tab.id;
                   const Icon = tab.Icon;
 
@@ -1713,7 +1751,7 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                         strokeWidth={isActive ? 2.2 : 1.9}
                       />
                       <span
-                        className={`relative z-10 font-sans text-[11px] leading-none tracking-tight ${
+                        className={`relative z-10 font-sans text-[10.5px] sm:text-[11px] leading-none tracking-tight ${
                           isActive
                             ? 'font-semibold text-[#C2410C] dark:text-[#E85D24]'
                             : 'font-medium text-[#24211F] dark:text-[#D5CFC9]'
@@ -1724,13 +1762,27 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                     </>
                   );
 
+                  if (tab.id === 'agenda') {
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setCalendarOverlayOpen(true)}
+                        aria-label="Semana da Igreja"
+                        className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-1.5 py-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        {content}
+                      </button>
+                    );
+                  }
+
                   if (tab.id === 'radio') {
                     return (
                       <button
                         key={tab.id}
                         type="button"
                         onClick={startRadio}
-                        className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                        className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-1.5 py-1.5 transition-colors whitespace-nowrap cursor-pointer"
                       >
                         {content}
                       </button>
@@ -1742,12 +1794,13 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
                       key={tab.id}
                       href={tab.href}
                       onClick={() => {
+                        setCalendarOverlayOpen(false);
                         if (tab.id === 'busca') {
                           window.dispatchEvent(new Event('rec-music-reset-search'));
                         }
                       }}
                       aria-current={isActive ? 'page' : undefined}
-                      className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors whitespace-nowrap"
+                      className="relative z-10 min-h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 px-1.5 py-1.5 transition-colors whitespace-nowrap"
                     >
                       {content}
                     </Link>
@@ -1998,6 +2051,23 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         forceOpen={preferencesModalOpen}
         onClose={() => setPreferencesModalOpen(false)}
       />
+
+      {/* Church Calendar ("Semana da Igreja") overlay triggered by the center Church icon in the dock */}
+      <AnimatePresence>
+        {calendarOverlayOpen && (
+          <ChurchCalendarOverlay
+            recados={churchRecados}
+            onClose={() => setCalendarOverlayOpen(false)}
+            onSelectRecado={(selected) => {
+              setCalendarOverlayOpen(false);
+              setActiveNoticeBanner({
+                recado: selected,
+                unlimited: true,
+              });
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Full-screen Church Notice / Recado banner (once per day before first song) */}
       <AnimatePresence>

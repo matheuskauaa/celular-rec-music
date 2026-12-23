@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Calendar, Home, Search, Radio, User } from 'lucide-react';
+import { Church, Home, Search, Radio, User } from 'lucide-react';
 import { ChurchRecado, getUpcomingRecados } from '@/lib/recados-types';
 
 interface HomeBottomDockProps {
@@ -54,7 +54,7 @@ export default function HomeBottomDock({
             id: 'agenda' as const,
             href: '/busca?panel=agenda',
             label: 'Agenda',
-            Icon: Calendar,
+            Icon: Church,
           },
         ]
       : []),

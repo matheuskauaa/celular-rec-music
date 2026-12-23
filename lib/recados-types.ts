@@ -139,6 +139,18 @@ export const RECADO_EVENT_PRESETS: {
   },
 ];
 
+export interface RecadoImageCrop {
+  zoom: number; // 1.0 - 2.5
+  posX: number; // 0 - 100 (%)
+  posY: number; // 0 - 100 (%)
+}
+
+export const DEFAULT_RECADO_CROP: RecadoImageCrop = {
+  zoom: 1,
+  posX: 50,
+  posY: 50,
+};
+
 export interface ChurchRecado {
   id: string;
   prefixLabel: string;
@@ -151,6 +163,9 @@ export interface ChurchRecado {
   showBannerOnPlay: boolean;
   playlistTarget: RecadoPlaylistTarget;
   palettePreset: string;
+  customBgColor?: string; // Optional hex #rrggbb for bottom banner background fade
+  bannerCrop?: RecadoImageCrop;
+  calendarCrop?: RecadoImageCrop;
   titleFontSizePx: number;
   subtitleSizePx: number;
   titleTracking: RecadoTitleTracking;
@@ -300,6 +315,59 @@ export function formatRecadoCountdown(
   return `Faltam ${mins}min`;
 }
 
+export function normalizeRecadoCrop(input?: unknown): RecadoImageCrop {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ...DEFAULT_RECADO_CROP };
+  }
+  const obj = input as Record<string, unknown>;
+  const zoomRaw = Number(obj.zoom);
+  const posXRaw = Number(obj.posX);
+  const posYRaw = Number(obj.posY);
+  return {
+    zoom: Number.isFinite(zoomRaw) ? Math.max(1, Math.min(2.5, Number(zoomRaw.toFixed(2)))) : 1,
+    posX: Number.isFinite(posXRaw) ? Math.max(0, Math.min(100, Number(posXRaw.toFixed(1)))) : 50,
+    posY: Number.isFinite(posYRaw) ? Math.max(0, Math.min(100, Number(posYRaw.toFixed(1)))) : 50,
+  };
+}
+
+export function getRecadoCropImgStyle(crop?: RecadoImageCrop): {
+  objectPosition: string;
+  transform: string;
+  transformOrigin: string;
+} {
+  const c = normalizeRecadoCrop(crop);
+  return {
+    objectPosition: `${c.posX}% ${c.posY}%`,
+    transform: `scale(${c.zoom})`,
+    transformOrigin: `${c.posX}% ${c.posY}%`,
+  };
+}
+
+export function normalizeHexColor(input?: unknown): string | undefined {
+  if (typeof input !== 'string') return undefined;
+  const trimmed = input.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase();
+  return undefined;
+}
+
+export function getRecadoWeekdayLowercase(
+  recado: Pick<ChurchRecado, 'dateIso' | 'timeStr'>
+): string {
+  const eventTs = parseRecadoTimestamp(recado);
+  if (!Number.isFinite(eventTs)) return 'culto';
+  const raw = new Date(eventTs).toLocaleDateString('pt-BR', { weekday: 'long' });
+  // Strip "-feira" so it looks crisp and big like "segunda", "terça", "domingo"
+  return raw.replace(/-feira$/i, '').toLowerCase();
+}
+
+export function formatRecadoGlassLabel(
+  recado: Pick<ChurchRecado, 'prefixLabel' | 'title'>
+): string {
+  return [recado.prefixLabel?.trim(), recado.title?.trim()]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function getTrackingClass(tracking?: RecadoTitleTracking): string {
   switch (tracking) {
     case 'tight':
@@ -394,6 +462,9 @@ export function normalizeRecadoItem(input: unknown, fallbackIndex = 0): ChurchRe
       RECADO_PALETTE_PRESETS.some((p) => p.id === obj.palettePreset)
         ? obj.palettePreset
         : 'avivamento',
+    customBgColor: normalizeHexColor(obj.customBgColor),
+    bannerCrop: obj.bannerCrop ? normalizeRecadoCrop(obj.bannerCrop) : undefined,
+    calendarCrop: obj.calendarCrop ? normalizeRecadoCrop(obj.calendarCrop) : undefined,
     titleFontSizePx,
     subtitleSizePx,
     titleTracking: tracking,
