@@ -1,17 +1,16 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Check, UserRound, X } from 'lucide-react';
 import {
   hasCompletedOnboardingV2,
   markOnboardingV2Done,
   normalizeSingerKey,
-  readLocalDeviceName,
   readPreferredSingers,
   savePreferredSingers,
   subscribeListeningChanges,
 } from '@/lib/listening-store';
-import { renameDeviceProfile } from '@/lib/supabase-client';
+import { renameDeviceProfile, syncAccountSettings } from '@/lib/supabase-client';
 import type { CatalogNavItem } from '@/lib/shuffle-queue';
 import { CHURCH_LOGO_URL, getSizedImageUrl } from './WorshipUIHelpers';
 
@@ -42,10 +41,7 @@ function OnboardingModalContent({
   onSkip: () => void;
   onSaved: () => void;
 }) {
-  const [nameInput, setNameInput] = useState<string>(() => {
-    const savedName = readLocalDeviceName();
-    return savedName && savedName !== 'Meu Dispositivo' ? savedName : '';
-  });
+  const [nameInput, setNameInput] = useState<string>('');
   const [deselectedKeys, setDeselectedKeys] = useState<string[]>(() => {
     const savedPrefs = readPreferredSingers();
     if (!savedPrefs || savedPrefs.length === 0) return [];
@@ -54,6 +50,15 @@ function OnboardingModalContent({
   });
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (forceOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [forceOpen]);
 
   const deselectedSet = new Set(deselectedKeys);
   const selectedKeys = uniqueSingers
@@ -69,6 +74,11 @@ function OnboardingModalContent({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanName = nameInput.trim();
+    if (!forceOpen && !cleanName) {
+      setErrorMsg('Digite seu nome para continuar.');
+      return;
+    }
     if (forceOpen && selectedKeys.length === 0) {
       setErrorMsg('Selecione pelo menos um cantor para continuar.');
       return;
@@ -76,17 +86,18 @@ function OnboardingModalContent({
     setSaving(true);
     setErrorMsg(null);
     try {
-      const cleanName = nameInput.trim();
-      if (cleanName) {
+      if (!forceOpen) {
         await renameDeviceProfile(cleanName);
-      }
-      if (forceOpen) {
-        savePreferredSingers(selectedKeys);
-      } else {
         const existingPrefs = readPreferredSingers();
-        if (!existingPrefs || existingPrefs.length === 0) {
+        if (
+          uniqueSingers.length > 0 &&
+          (!existingPrefs || existingPrefs.length === 0)
+        ) {
           savePreferredSingers(uniqueSingers.map((s) => s.key));
         }
+      } else {
+        savePreferredSingers(selectedKeys);
+        void syncAccountSettings({ preferredSingers: selectedKeys });
       }
       markOnboardingV2Done();
       onSaved();
@@ -100,17 +111,19 @@ function OnboardingModalContent({
       role="dialog"
       aria-modal="true"
       aria-labelledby="onboarding-v2-title"
-      className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
+      className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
     >
       <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] shadow-2xl p-5 sm:p-6 relative">
-        <button
-          type="button"
-          onClick={onSkip}
-          aria-label="Fechar"
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-surface-container-low dark:bg-[#221D1A] text-on-surface-variant dark:text-[#A69D95] hover:text-on-surface dark:hover:text-[#F5F1ED] flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        {forceOpen && (
+          <button
+            type="button"
+            onClick={onSkip}
+            aria-label="Fechar"
+            className="absolute top-4 right-4 w-8 h-8 rounded-full bg-surface-container-low dark:bg-[#221D1A] text-on-surface-variant dark:text-[#A69D95] hover:text-on-surface dark:hover:text-[#F5F1ED] flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
 
         <div className="w-11 h-11 rounded-2xl bg-secondary/10 dark:bg-[#D94E18]/15 border border-secondary/30 dark:border-[#E85D24]/40 flex items-center justify-center mb-3.5">
           <UserRound className="w-5 h-5 text-secondary dark:text-[#E85D24]" />
@@ -141,9 +154,14 @@ function OnboardingModalContent({
                 id="onboarding-name-input"
                 type="text"
                 value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
+                onChange={(e) => {
+                  setNameInput(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
                 placeholder="Digite seu nome"
                 maxLength={60}
+                required
+                autoComplete="off"
                 autoFocus
                 className="w-full h-11 px-3.5 rounded-2xl bg-surface-container-low dark:bg-[#12100E] border border-outline/70 dark:border-[#2C2622] focus:border-secondary dark:focus:border-[#E85D24] text-[14px] font-medium text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/60 dark:placeholder:text-[#A69D95]/50 focus:outline-none"
               />
@@ -244,22 +262,24 @@ function OnboardingModalContent({
           <div className="flex items-center gap-2.5 pt-1">
             <button
               type="submit"
-              disabled={saving}
-              className="flex-1 h-11 rounded-2xl bg-secondary dark:bg-[#D94E18] text-white font-sans text-[13.5px] font-bold hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
+              disabled={saving || (!forceOpen && !nameInput.trim())}
+              className="flex-1 h-11 rounded-2xl bg-secondary dark:bg-[#D94E18] text-white font-sans text-[13.5px] font-bold hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity cursor-pointer"
             >
               {saving
                 ? 'Salvando...'
                 : forceOpen
                   ? 'Salvar preferências'
-                  : 'Continuar'}
+                  : 'Entrar'}
             </button>
-            <button
-              type="button"
-              onClick={onSkip}
-              className="h-11 px-4 rounded-2xl bg-surface-container-low dark:bg-[#221D1A] text-on-surface-variant dark:text-[#A69D95] font-sans text-[13px] font-semibold hover:text-on-surface dark:hover:text-[#F5F1ED] transition-colors cursor-pointer"
-            >
-              {forceOpen ? 'Cancelar' : 'Agora não'}
-            </button>
+            {forceOpen && (
+              <button
+                type="button"
+                onClick={onSkip}
+                className="h-11 px-4 rounded-2xl bg-surface-container-low dark:bg-[#221D1A] text-on-surface-variant dark:text-[#A69D95] font-sans text-[13px] font-semibold hover:text-on-surface dark:hover:text-[#F5F1ED] transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -312,8 +332,7 @@ export default function FirstVisitOnboardingModal({
 
   const shouldOpen =
     !disabled &&
-    uniqueSingers.length > 0 &&
-    (forceOpen || (!completed && !dismissed));
+    (forceOpen ? uniqueSingers.length > 0 : !completed && !dismissed);
 
   if (!shouldOpen) return null;
 
@@ -323,11 +342,7 @@ export default function FirstVisitOnboardingModal({
       uniqueSingers={uniqueSingers}
       forceOpen={forceOpen}
       onSkip={() => {
-        if (!forceOpen) {
-          savePreferredSingers(uniqueSingers.map((s) => s.key));
-          markOnboardingV2Done();
-          setDismissed(true);
-        }
+        if (!forceOpen) return;
         onClose?.();
         onComplete?.();
       }}

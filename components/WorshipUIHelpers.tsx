@@ -59,6 +59,7 @@ export function SmartCoverImage({
   onAspectDetected?: (orientation: 'portrait' | 'square' | 'landscape') => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
@@ -68,8 +69,8 @@ export function SmartCoverImage({
     if (priority || inView) return;
     const el = containerRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
-      setInView(true);
-      return;
+      const raf = requestAnimationFrame(() => setInView(true));
+      return () => cancelAnimationFrame(raf);
     }
     const observer = new IntersectionObserver(
       (entries) => {
@@ -85,6 +86,21 @@ export function SmartCoverImage({
   }, [priority, inView]);
 
   const resolvedSrc = getSizedImageUrl(src, size);
+
+  useEffect(() => {
+    if (!inView || !resolvedSrc) return;
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoadedSrc(resolvedSrc);
+      if (onAspectDetected) {
+        const ratio = img.naturalWidth / img.naturalHeight;
+        if (ratio > 1.2) onAspectDetected('landscape');
+        else if (ratio >= 0.85) onAspectDetected('square');
+        else onAspectDetected('portrait');
+      }
+    }
+  }, [inView, resolvedSrc, onAspectDetected]);
+
   const useLogoFallback = !resolvedSrc || failedSrc === resolvedSrc;
   const isImageReady = !useLogoFallback && inView && loadedSrc === resolvedSrc;
 
@@ -113,7 +129,7 @@ export function SmartCoverImage({
 
   return (
     <div ref={containerRef} className="relative w-full h-full bg-[#1C1613] flex items-center justify-center overflow-hidden">
-      {!isImageReady && !logoFailed && (
+      {!isImageReady && !priority && !logoFailed && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={CHURCH_LOGO_URL}
@@ -128,11 +144,12 @@ export function SmartCoverImage({
       {inView && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={imgRef}
           src={resolvedSrc}
           alt={alt}
           referrerPolicy="no-referrer"
           loading={priority ? 'eager' : 'lazy'}
-          decoding="async"
+          decoding={priority ? 'sync' : 'async'}
           fetchPriority={priority ? 'high' : 'low'}
           style={imgStyle}
           onLoad={(e) => {
@@ -151,7 +168,7 @@ export function SmartCoverImage({
           }}
           onError={() => setFailedSrc(resolvedSrc)}
           className={`${className} transition-opacity duration-200 ${
-            isImageReady ? 'opacity-100' : 'opacity-0'
+            priority || isImageReady ? 'opacity-100' : 'opacity-0'
           }`}
         />
       )}

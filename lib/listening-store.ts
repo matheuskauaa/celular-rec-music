@@ -1,3 +1,20 @@
+import {
+  AccountSettingsPayload,
+  isValidPhoneDigits,
+  normalizePhoneDigits,
+  sanitizeAccountSettings,
+} from './whatsapp-account-utils';
+import {
+  PERF_MODE_STORAGE_KEY,
+  PERF_MODE_CHANGE_EVENT,
+  applyPerfModeToDocument,
+  resolveEffectivePerfMode,
+} from './performance-mode';
+import {
+  GLOBAL_THEME_STORAGE_KEY,
+  GLOBAL_THEME_CHANGE_EVENT,
+} from './worship-data';
+
 export const CONTINUE_LISTENING_STORAGE_KEY = 'rec-music-continue-listening-v1';
 export const LISTEN_STATS_STORAGE_KEY = 'rec-music-listen-stats-v1';
 export const FAVORITES_STORAGE_KEY = 'rec-music-favorites-v1';
@@ -6,6 +23,7 @@ export const DEVICE_NAME_STORAGE_KEY = 'rec-music-device-name-v1';
 export const ACCOUNT_NAME_PROMPT_DONE_KEY = 'rec-music-account-name-prompt-done-v1';
 export const ONBOARDING_V2_DONE_KEY = 'rec-music-onboarding-v2-done';
 export const PREFERRED_SINGERS_STORAGE_KEY = 'rec-music-preferred-singers-v1';
+export const USER_PHONE_STORAGE_KEY = 'rec-music-user-phone-v1';
 export const QUALIFIED_LISTEN_SECONDS = 30;
 export const LISTENING_CHANGE_EVENT = 'rec-music-listening-change';
 
@@ -85,6 +103,36 @@ export function getOrCreateDeviceId(): string {
   }
 }
 
+export function setActiveDeviceId(id: string): void {
+  if (typeof window === 'undefined') return;
+  const clean = id.trim();
+  if (!clean) return;
+  try {
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, clean);
+    try {
+      document.cookie = `rec_device_id=${encodeURIComponent(
+        clean
+      )}; path=/; max-age=31536000; SameSite=Lax`;
+    } catch {
+      // Ignore cookie write issues in restricted frames
+    }
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isWhatsappAccountLoggedIn(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const phoneDigits = normalizePhoneDigits(readLocalUserPhone());
+    const activeId = localStorage.getItem(DEVICE_ID_STORAGE_KEY) || '';
+    return isValidPhoneDigits(phoneDigits) && activeId.startsWith('wa-');
+  } catch {
+    return false;
+  }
+}
+
 export function readLocalDeviceName(): string {
   if (typeof window === 'undefined') return 'Meu Dispositivo';
   try {
@@ -126,6 +174,32 @@ export function markAccountNamePromptDone(): void {
   } catch {
     // Ignore storage error
   }
+}
+
+export function readLocalUserPhone(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (localStorage.getItem(USER_PHONE_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveLocalUserPhone(phone: string): string {
+  const clean = phone.trim();
+  if (typeof window !== 'undefined') {
+    try {
+      if (clean) {
+        localStorage.setItem(USER_PHONE_STORAGE_KEY, clean);
+      } else {
+        localStorage.removeItem(USER_PHONE_STORAGE_KEY);
+      }
+      window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return clean;
 }
 
 export function normalizeSingerKey(name?: string): string {
@@ -177,10 +251,7 @@ export function savePreferredSingers(singers: string[]): string[] {
 export function hasCompletedOnboardingV2(): boolean {
   if (typeof window === 'undefined') return true;
   try {
-    return (
-      localStorage.getItem(ONBOARDING_V2_DONE_KEY) === '1' &&
-      localStorage.getItem(PREFERRED_SINGERS_STORAGE_KEY) !== null
-    );
+    return localStorage.getItem(ONBOARDING_V2_DONE_KEY) === '1';
   } catch {
     return true;
   }
@@ -477,6 +548,108 @@ export function subscribeListeningChanges(callback: () => void): () => void {
     window.removeEventListener('storage', callback);
     window.removeEventListener(LISTENING_CHANGE_EVENT, callback);
   };
+}
+
+export function replaceLocalListenStats(stats: LocalListenStats): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      LISTEN_STATS_STORAGE_KEY,
+      JSON.stringify({
+        totalListenSeconds: Math.max(0, Number(stats.totalListenSeconds || 0)),
+        totalPlays: Math.max(0, Number(stats.totalPlays || 0)),
+      })
+    );
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function readCurrentLocalSettings(): AccountSettingsPayload {
+  if (typeof window === 'undefined') return {};
+  const settings: AccountSettingsPayload = {};
+  try {
+    const prefs = readPreferredSingers();
+    if (prefs && prefs.length > 0) {
+      settings.preferredSingers = prefs;
+    }
+    const rawPerf = localStorage.getItem(PERF_MODE_STORAGE_KEY);
+    if (rawPerf === 'auto' || rawPerf === 'lite' || rawPerf === 'ultra') {
+      settings.perfMode = rawPerf;
+    }
+    const rawTheme = localStorage.getItem(GLOBAL_THEME_STORAGE_KEY);
+    if (rawTheme === 'light' || rawTheme === 'dark') {
+      settings.themeMode = rawTheme;
+    }
+    if (localStorage.getItem(ONBOARDING_V2_DONE_KEY) === '1') {
+      settings.onboardingDone = true;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return settings;
+}
+
+export function applyAccountSettingsLocally(input: unknown): void {
+  if (typeof window === 'undefined') return;
+  const settings = sanitizeAccountSettings(input);
+  try {
+    if (
+      Array.isArray(settings.preferredSingers) &&
+      settings.preferredSingers.length > 0
+    ) {
+      localStorage.setItem(
+        PREFERRED_SINGERS_STORAGE_KEY,
+        JSON.stringify(
+          Array.from(
+            new Set(
+              settings.preferredSingers
+                .map((s) => normalizeSingerKey(s))
+                .filter(Boolean)
+            )
+          )
+        )
+      );
+    }
+    if (settings.perfMode) {
+      localStorage.setItem(PERF_MODE_STORAGE_KEY, settings.perfMode);
+      applyPerfModeToDocument(resolveEffectivePerfMode(settings.perfMode));
+      window.dispatchEvent(new Event(PERF_MODE_CHANGE_EVENT));
+    }
+    if (settings.themeMode) {
+      localStorage.setItem(GLOBAL_THEME_STORAGE_KEY, settings.themeMode);
+      window.dispatchEvent(new Event(GLOBAL_THEME_CHANGE_EVENT));
+    }
+    if (settings.onboardingDone) {
+      localStorage.setItem(ONBOARDING_V2_DONE_KEY, '1');
+      localStorage.setItem(ACCOUNT_NAME_PROMPT_DONE_KEY, '1');
+    }
+    window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearWhatsappAccountSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(USER_PHONE_STORAGE_KEY);
+    localStorage.removeItem(DEVICE_ID_STORAGE_KEY);
+    localStorage.removeItem(FAVORITES_STORAGE_KEY);
+    localStorage.removeItem(CONTINUE_LISTENING_STORAGE_KEY);
+    localStorage.removeItem(LISTEN_STATS_STORAGE_KEY);
+    localStorage.removeItem(PREFERRED_SINGERS_STORAGE_KEY);
+    localStorage.removeItem(DEVICE_NAME_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    document.cookie = 'rec_device_id=; path=/; max-age=0; SameSite=Lax';
+  } catch {
+    // Ignore cookie errors
+  }
+  window.dispatchEvent(new Event(LISTENING_CHANGE_EVENT));
 }
 
 export function resetLocalProfileAndPreferences(): void {

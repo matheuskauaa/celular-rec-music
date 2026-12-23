@@ -4,6 +4,15 @@ import {
   QUALIFIED_LISTEN_SECONDS,
   normalizeListeningPosition,
 } from '@/lib/listening-store';
+import {
+  DEVICE_ID_PATTERN,
+  sanitizeAccountSettings,
+} from '@/lib/whatsapp-account-utils';
+import {
+  getStoredWhatsappAccount,
+  updateStoredAccountName,
+  updateStoredAccountSettings,
+} from '@/lib/whatsapp-accounts-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,16 +51,20 @@ export async function GET(req: NextRequest) {
   const userAgent = req.headers.get('user-agent') || '';
   const deviceType = detectDeviceTypeFromUa(userAgent);
 
-  if (!deviceId) {
+  if (!deviceId || !DEVICE_ID_PATTERN.test(deviceId)) {
     return NextResponse.json({
       configured: isSupabaseAdminConfigured(),
       ipAddress,
       deviceType,
       profile: null,
+      settings: null,
       favorites: [],
       progress: [],
     });
   }
+
+  const isWhatsappAccount = deviceId.startsWith('wa-');
+  const storedWa = isWhatsappAccount ? getStoredWhatsappAccount(deviceId) : null;
 
   const supabase = getSupabaseAdminClient();
   if (!supabase) {
@@ -59,7 +72,19 @@ export async function GET(req: NextRequest) {
       configured: false,
       ipAddress,
       deviceType,
-      profile: null,
+      profile: storedWa
+        ? {
+            device_id: storedWa.accountId,
+            device_name: storedWa.displayName,
+            device_type: storedWa.deviceType || deviceType,
+            ip_address: ipAddress,
+            total_listen_seconds: 0,
+            total_plays: 0,
+            created_at: storedWa.createdAt,
+            updated_at: storedWa.updatedAt,
+          }
+        : null,
+      settings: storedWa?.settings || null,
       favorites: [],
       progress: [],
     });
@@ -84,11 +109,21 @@ export async function GET(req: NextRequest) {
         .order('updated_at', { ascending: false }),
     ]);
 
+    const mergedSettings = isWhatsappAccount
+      ? {
+          ...sanitizeAccountSettings(storedWa?.settings),
+          ...sanitizeAccountSettings(
+            (profRes.data as { settings_json?: unknown } | null)?.settings_json
+          ),
+        }
+      : null;
+
     return NextResponse.json({
       configured: true,
       ipAddress,
       deviceType,
       profile: profRes.data || null,
+      settings: mergedSettings,
       favorites: favRes.data || [],
       progress: progRes.data || [],
     });
@@ -98,6 +133,7 @@ export async function GET(req: NextRequest) {
       ipAddress,
       deviceType,
       profile: null,
+      settings: storedWa?.settings || null,
       favorites: [],
       progress: [],
     });
@@ -121,10 +157,16 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = (await req.json()) as {
-      action?: 'ensure' | 'rename' | 'toggle_favorite' | 'sync_progress';
+      action?:
+        | 'ensure'
+        | 'rename'
+        | 'toggle_favorite'
+        | 'sync_progress'
+        | 'save_settings';
       deviceId?: string;
       deviceName?: string;
       deviceType?: string;
+      settings?: unknown;
       favorite?: {
         slug: string;
         title?: string;
@@ -145,8 +187,19 @@ export async function POST(req: NextRequest) {
     };
 
     const deviceId = (body.deviceId || '').trim();
-    if (!deviceId) {
-      return NextResponse.json({ error: 'deviceId obrigatório' }, { status: 400 });
+    if (!deviceId || !DEVICE_ID_PATTERN.test(deviceId)) {
+      return NextResponse.json({ error: 'deviceId inválido' }, { status: 400 });
+    }
+    const isWhatsappAccount = deviceId.startsWith('wa-');
+
+    if (body.action === 'rename' && isWhatsappAccount && body.deviceName?.trim()) {
+      updateStoredAccountName(deviceId, body.deviceName.trim());
+    }
+    if (body.action === 'save_settings' && isWhatsappAccount) {
+      updateStoredAccountSettings(
+        deviceId,
+        sanitizeAccountSettings(body.settings)
+      );
     }
 
     const nowIso = new Date().toISOString();
@@ -187,7 +240,7 @@ export async function POST(req: NextRequest) {
       completedShortTrack;
 
     if (!existingProf) {
-      if (body.action !== 'sync_progress' || !hasQualifiedListen) {
+      if (!isWhatsappAccount && (body.action !== 'sync_progress' || !hasQualifiedListen)) {
         return NextResponse.json({
           ok: true,
           cloudSynced: false,
@@ -197,34 +250,76 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      await supabase.from('device_profiles').upsert(
-        {
-          device_id: deviceId,
-          device_name: resolvedName,
-          device_type: deviceType,
-          ip_address: ipAddress,
-          user_agent: userAgent.slice(0, 240),
-          total_listen_seconds: 0,
-          total_plays: 0,
-          updated_at: nowIso,
-        },
-        { onConflict: 'device_id' }
-      );
+      const baseUpsert = {
+        device_id: deviceId,
+        device_name: resolvedName,
+        device_type: deviceType,
+        ip_address: ipAddress,
+        user_agent: userAgent.slice(0, 240),
+        total_listen_seconds: 0,
+        total_plays: 0,
+        updated_at: nowIso,
+      };
+      if (isWhatsappAccount) {
+        const upRes = await supabase.from('device_profiles').upsert(
+          {
+            ...baseUpsert,
+            phone_number: deviceId.slice(3),
+            ...(body.action === 'save_settings'
+              ? { settings_json: sanitizeAccountSettings(body.settings) }
+              : {}),
+          },
+          { onConflict: 'device_id' }
+        );
+        if (upRes.error) {
+          await supabase
+            .from('device_profiles')
+            .upsert(baseUpsert, { onConflict: 'device_id' });
+        }
+      } else {
+        await supabase
+          .from('device_profiles')
+          .upsert(baseUpsert, { onConflict: 'device_id' });
+      }
     } else if (
       body.action === 'rename' ||
+      body.action === 'save_settings' ||
       (ipAddress && existingProf.ip_address !== ipAddress) ||
       existingProf.device_type !== deviceType
     ) {
-      await supabase
-        .from('device_profiles')
-        .update({
-          device_name: resolvedName,
-          device_type: deviceType,
-          ip_address: ipAddress || existingProf.ip_address || '',
-          user_agent: userAgent.slice(0, 240),
-          updated_at: nowIso,
-        })
-        .eq('device_id', deviceId);
+      const basePatch = {
+        device_name: resolvedName,
+        device_type: deviceType,
+        ip_address: ipAddress || existingProf.ip_address || '',
+        user_agent: userAgent.slice(0, 240),
+        updated_at: nowIso,
+      };
+      if (body.action === 'save_settings' && isWhatsappAccount) {
+        const mergedCloudSettings = {
+          ...sanitizeAccountSettings(
+            (existingProf as { settings_json?: unknown }).settings_json
+          ),
+          ...sanitizeAccountSettings(body.settings),
+        };
+        const updRes = await supabase
+          .from('device_profiles')
+          .update({
+            ...basePatch,
+            settings_json: mergedCloudSettings,
+          })
+          .eq('device_id', deviceId);
+        if (updRes.error) {
+          await supabase
+            .from('device_profiles')
+            .update(basePatch)
+            .eq('device_id', deviceId);
+        }
+      } else {
+        await supabase
+          .from('device_profiles')
+          .update(basePatch)
+          .eq('device_id', deviceId);
+      }
     }
 
     if (body.action === 'toggle_favorite' && body.favorite?.slug) {

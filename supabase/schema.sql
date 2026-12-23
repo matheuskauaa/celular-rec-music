@@ -3,11 +3,13 @@
 -- Cole e execute este script no SQL Editor do seu projeto Supabase.
 -- =============================================================================
 
--- 1. Perfis por dispositivo/celular (sem login Google)
+-- 1. Perfis por dispositivo / conta WhatsApp
 create table if not exists public.device_profiles (
   device_id text primary key,
   device_name text not null default 'Ouvinte REC Music',
   device_type text not null default 'Dispositivo',
+  phone_number text not null default '',
+  settings_json jsonb not null default '{}'::jsonb,
   ip_address text not null default '',
   user_agent text not null default '',
   total_listen_seconds bigint not null default 0,
@@ -15,6 +17,11 @@ create table if not exists public.device_profiles (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Migração segura para bancos já criados
+alter table public.device_profiles
+  add column if not exists phone_number text not null default '',
+  add column if not exists settings_json jsonb not null default '{}'::jsonb;
 
 -- 2. Louvores favoritados por dispositivo
 create table if not exists public.device_favorites (

@@ -26,6 +26,9 @@ import {
   Download,
   Gauge,
   Settings,
+  Phone,
+  LogOut,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   WorshipSession,
@@ -54,7 +57,16 @@ import {
   useSupabaseAccount,
   toggleCloudFavorite,
   renameDeviceProfile,
+  loginWithWhatsappAccount,
+  logoutWhatsappAccount,
+  syncAccountSettings,
 } from '@/lib/supabase-client';
+import {
+  formatPhoneDisplay,
+  formatPhoneInputMask,
+  isValidPhoneDigits,
+  normalizePhoneDigits,
+} from '@/lib/whatsapp-account-utils';
 import { useGlobalPlayer } from './GlobalPlayerProvider';
 import {
   AppTopHeader,
@@ -327,6 +339,8 @@ export default function AccountProfileShell({
   const {
     deviceId,
     deviceName,
+    userPhone,
+    isWhatsappLoggedIn,
     profile,
     favorites,
     progress,
@@ -344,9 +358,19 @@ export default function AccountProfileShell({
     primeSessionCache(sessions);
   }, [primeSessionCache, sessions]);
 
+  const isClientHydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
+  const [loginPhoneInput, setLoginPhoneInput] = useState('');
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
   const [confirmDeleteProfile, setConfirmDeleteProfile] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -394,6 +418,7 @@ export default function AccountProfileShell({
     } catch {
       // Ignore
     }
+    void syncAccountSettings({ themeMode: next });
   };
 
   const sessionMap = useMemo(
@@ -557,6 +582,40 @@ export default function AccountProfileShell({
     setEditingName(false);
   };
 
+  const handleWhatsappLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = normalizePhoneDigits(loginPhoneInput);
+    if (!isValidPhoneDigits(digits)) {
+      setLoginError('Digite um número de WhatsApp válido com DDD.');
+      return;
+    }
+    setLoginSubmitting(true);
+    setLoginError(null);
+    const result = await loginWithWhatsappAccount(loginPhoneInput);
+    setLoginSubmitting(false);
+    if (!result.ok) {
+      setLoginError(
+        result.error || 'Não foi possível entrar com esse número agora.'
+      );
+      return;
+    }
+    setLoginPhoneInput('');
+    setWelcomeBanner(
+      result.isExisting
+        ? 'Bem-vindo de volta! Suas configurações, favoritos e histórico foram carregados.'
+        : 'Conta criada com seu WhatsApp! A partir de agora tudo fica salvo neste número.'
+    );
+    await refresh();
+  };
+
+  const handleSwitchAccount = () => {
+    setSettingsOpen(false);
+    setWelcomeBanner(null);
+    setLoginError(null);
+    setLoginPhoneInput('');
+    logoutWhatsappAccount();
+  };
+
   const handleRemoveFavorite = async (slug: string) => {
     const cat = sessionMap.get(slug);
     const fakeSession: WorshipSession = cat || {
@@ -592,6 +651,132 @@ export default function AccountProfileShell({
       ? Laptop
       : Smartphone;
 
+  const formattedAccountPhone = formatPhoneDisplay(userPhone);
+  const canSubmitPhone = isValidPhoneDigits(
+    normalizePhoneDigits(loginPhoneInput)
+  );
+
+  // Tela obrigatória de login por WhatsApp antes de abrir o perfil
+  if (!isClientHydrated) {
+    return (
+      <div
+        className={`${
+          isDark ? 'dark' : ''
+        } min-h-screen flex flex-col bg-surface dark:bg-[#0F0D0C] text-on-surface dark:text-[#F5F1ED] transition-colors`}
+      >
+        <AppTopHeader
+          variant="surface"
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onOpenChurchModal={openChurchModal}
+          subtitle="Igreja Reviver Em Cristo"
+        />
+        <main className="flex-1 flex items-center justify-center px-4 pb-36">
+          <div className="w-8 h-8 rounded-full border-2 border-secondary/30 border-t-secondary dark:border-[#E85D24]/30 dark:border-t-[#E85D24] animate-spin" />
+        </main>
+      </div>
+    );
+  }
+
+  if (!isWhatsappLoggedIn) {
+    return (
+      <div
+        className={`${
+          isDark ? 'dark' : ''
+        } min-h-screen flex flex-col bg-surface dark:bg-[#0F0D0C] text-on-surface dark:text-[#F5F1ED] transition-colors`}
+      >
+        <AppTopHeader
+          variant="surface"
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onOpenChurchModal={openChurchModal}
+          subtitle="Igreja Reviver Em Cristo"
+        />
+
+        <main className="flex-1 w-full flex items-center justify-center px-4 sm:px-6 py-10 pb-40">
+          <section
+            aria-labelledby="whatsapp-login-title"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#161412] border border-outline/60 dark:border-[#2A2420] shadow-xl p-6 sm:p-7"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-secondary/10 dark:bg-[#D94E18]/15 border border-secondary/30 dark:border-[#E85D24]/40 flex items-center justify-center mb-4">
+              <Phone className="w-5 h-5 text-secondary dark:text-[#E85D24]" />
+            </div>
+
+            <span className="font-condensed text-[11px] uppercase tracking-[0.15em] font-bold text-secondary dark:text-[#E85D24]">
+              Acesso à sua Conta
+            </span>
+            <h1
+              id="whatsapp-login-title"
+              className="font-display text-[28px] leading-tight tracking-wide uppercase text-on-surface dark:text-[#F5F1ED] mt-1"
+            >
+              Entre com seu WhatsApp
+            </h1>
+            <p className="font-sans text-[13px] text-on-surface-variant dark:text-[#A69D95] mt-1.5 leading-relaxed">
+              Seu número identifica sua conta. Se você já entrou antes, suas configurações, favoritos e histórico serão carregados automaticamente.
+            </p>
+
+            <form
+              onSubmit={(e) => void handleWhatsappLogin(e)}
+              className="mt-5 flex flex-col gap-3.5"
+            >
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="account-whatsapp-input"
+                  className="font-condensed text-[11px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95]"
+                >
+                  Número do WhatsApp (com DDD)
+                </label>
+                <input
+                  id="account-whatsapp-input"
+                  type="tel"
+                  inputMode="tel"
+                  value={loginPhoneInput}
+                  onChange={(e) => {
+                    setLoginPhoneInput(formatPhoneInputMask(e.target.value));
+                    if (loginError) setLoginError(null);
+                  }}
+                  placeholder="(00) 00000-0000"
+                  maxLength={19}
+                  autoComplete="tel"
+                  autoFocus
+                  required
+                  className="w-full h-12 px-4 rounded-2xl bg-surface-container-low dark:bg-[#100E0C] border border-outline/70 dark:border-[#2C2622] focus:border-secondary dark:focus:border-[#E85D24] text-[16px] font-semibold tracking-wide text-on-surface dark:text-[#F5F1ED] placeholder:text-on-surface-variant/55 dark:placeholder:text-[#A69D95]/45 focus:outline-none tabular-nums"
+                />
+              </div>
+
+              {loginError && (
+                <p
+                  role="alert"
+                  className="font-sans text-[12.5px] font-medium text-red-600 dark:text-red-400"
+                >
+                  {loginError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginSubmitting || !canSubmitPhone}
+                className="w-full h-12 rounded-2xl bg-secondary dark:bg-[#D94E18] text-white font-sans text-[14px] font-bold hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity cursor-pointer mt-1"
+              >
+                {loginSubmitting ? 'Carregando conta...' : 'Acessar meu perfil'}
+              </button>
+            </form>
+
+            <div className="mt-5 pt-4 border-t border-outline/40 dark:border-[#2A2420] flex justify-center">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 font-sans text-[12.5px] font-semibold text-on-surface-variant dark:text-[#A69D95] hover:text-on-surface dark:hover:text-[#F5F1ED] transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Voltar para o início</span>
+              </Link>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`${
@@ -608,6 +793,21 @@ export default function AccountProfileShell({
       />
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-7 pb-40 flex flex-col gap-7">
+        {welcomeBanner && (
+          <div className="rounded-2xl bg-secondary/10 dark:bg-[#D94E18]/15 border border-secondary/30 dark:border-[#E85D24]/40 px-4 py-3 flex items-center justify-between gap-3">
+            <p className="font-sans text-[13px] font-medium text-on-surface dark:text-[#F5F1ED]">
+              {welcomeBanner}
+            </p>
+            <button
+              type="button"
+              onClick={() => setWelcomeBanner(null)}
+              aria-label="Fechar aviso"
+              className="w-7 h-7 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Cabeçalho do Perfil do Dispositivo (Sem Login Google) */}
         <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
@@ -716,6 +916,37 @@ export default function AccountProfileShell({
                 {favorites.length}
               </span>
             </div>
+          </div>
+        </section>
+
+        {/* IDENTIDADE WHATSAPP DA CONTA */}
+        <section
+          aria-label="Conta WhatsApp"
+          className="rounded-2xl bg-white dark:bg-[#161412] border border-outline/60 dark:border-[#2A2420] px-4 sm:px-5 py-4 shadow-xs"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-secondary/10 dark:bg-[#D94E18]/15 border border-secondary/25 dark:border-[#E85D24]/35 flex items-center justify-center shrink-0">
+                <Phone className="w-4 h-4 text-secondary dark:text-[#E85D24]" />
+              </div>
+              <div className="min-w-0">
+                <span className="font-condensed text-[10.5px] uppercase tracking-widest font-bold text-on-surface-variant dark:text-[#A69D95] block">
+                  Login via WhatsApp
+                </span>
+                <p className="font-sans text-[14.5px] font-semibold text-on-surface dark:text-[#F5F1ED] truncate tabular-nums">
+                  {formattedAccountPhone}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSwitchAccount}
+              className="h-9 px-3.5 rounded-full bg-surface-container-low dark:bg-[#221D1A] border border-outline/50 dark:border-[#2C2622] hover:border-secondary dark:hover:border-[#E85D24] text-[12.5px] font-semibold text-on-surface dark:text-[#F5F1ED] inline-flex items-center justify-center gap-1.5 cursor-pointer self-start sm:self-center shrink-0 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Trocar número</span>
+            </button>
           </div>
         </section>
 
@@ -919,7 +1150,10 @@ export default function AccountProfileShell({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => savePerformancePref(opt.id)}
+                      onClick={() => {
+                        savePerformancePref(opt.id);
+                        void syncAccountSettings({ perfMode: opt.id });
+                      }}
                       className={`h-9 px-3 rounded-xl text-[12px] font-semibold border transition-colors cursor-pointer ${
                         perfPref === opt.id
                           ? 'bg-secondary dark:bg-[#D94E18] border-secondary dark:border-[#D94E18] text-white'

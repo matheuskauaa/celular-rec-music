@@ -47,12 +47,21 @@ import {
 import { useSupabaseAccount, toggleCloudFavorite } from '@/lib/supabase-client';
 import { useGlobalPlayer } from './GlobalPlayerProvider';
 import {
+  ChurchRecado,
+  formatRecadoShortWeekday,
+  getNextBannerRecadoWithin24h,
+  getNextHighlightedRecadoWithin24h,
+  getRecadoPalette,
+  getUpcomingRecados,
+} from '@/lib/recados-types';
+import {
   AppTopHeader,
   CHURCH_LOGO_URL,
   WorshipTitleParts,
   getSizedImageUrl,
   useLongPressWorship,
 } from './WorshipUIHelpers';
+import ChurchNoticeBanner from './ChurchNoticeBanner';
 
 const LEGACY_HOME_THEME_KEY = 'rec-music-home-theme-v2';
 
@@ -130,10 +139,13 @@ function SmartThumbImage({
   onAspectDetected?: (orientation: 'portrait' | 'square' | 'landscape') => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
   const [inView, setInView] = useState(priority);
+
+  const sizedSrc = getSizedImageUrl(src, size);
 
   useEffect(() => {
     if (priority || inView) return;
@@ -155,9 +167,23 @@ function SmartThumbImage({
     return () => observer.disconnect();
   }, [priority, inView]);
 
-  const sizedSrc = getSizedImageUrl(src, size);
+  // Immediately detect cached or already-complete images so Hero never flashes blank
+  useEffect(() => {
+    if (!inView || !sizedSrc) return;
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoadedSrc(sizedSrc);
+      if (onAspectDetected) {
+        const ratio = img.naturalWidth / img.naturalHeight;
+        if (ratio > 1.2) onAspectDetected('landscape');
+        else if (ratio >= 0.85) onAspectDetected('square');
+        else onAspectDetected('portrait');
+      }
+    }
+  }, [inView, sizedSrc, onAspectDetected]);
+
   const showFallback = !sizedSrc || failedSrc === sizedSrc;
-  const isImageReady = !showFallback && inView && loadedSrc === sizedSrc;
+  const isImageReady = !showFallback && inView && (priority || loadedSrc === sizedSrc);
 
   if (showFallback) {
     return (
@@ -188,7 +214,7 @@ function SmartThumbImage({
       ref={containerRef}
       className="relative w-full h-full bg-[#1C1613] flex items-center justify-center overflow-hidden"
     >
-      {!isImageReady && !logoFailed && (
+      {!priority && !isImageReady && !logoFailed && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={CHURCH_LOGO_URL}
@@ -204,11 +230,12 @@ function SmartThumbImage({
       {inView && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={imgRef}
           src={sizedSrc}
           alt={alt}
           referrerPolicy="no-referrer"
           loading={priority ? 'eager' : 'lazy'}
-          decoding="async"
+          decoding={priority ? 'sync' : 'async'}
           draggable={false}
           fetchPriority={priority ? 'high' : 'low'}
           style={imgStyle}
@@ -226,8 +253,10 @@ function SmartThumbImage({
             else onAspectDetected('portrait');
           }}
           onError={() => setFailedSrc(sizedSrc)}
-          className={`${className} transition-opacity duration-200 ${
-            isImageReady ? 'opacity-100' : 'opacity-0'
+          className={`${className} ${
+            priority
+              ? 'opacity-100'
+              : `transition-opacity duration-200 ${isImageReady ? 'opacity-100' : 'opacity-0'}`
           }`}
         />
       )}
@@ -498,6 +527,15 @@ function HeroSpotlight({
     }, 7000);
     return () => window.clearInterval(timer);
   }, [sessions.length]);
+
+  // Silently preload the second highlight slide so the first transition is instant
+  useEffect(() => {
+    const nextUrl = getSizedImageUrl(sessions[1]?.ministry?.imageUrl, 'full');
+    if (!nextUrl || typeof Image === 'undefined') return;
+    const img = new window.Image();
+    img.referrerPolicy = 'no-referrer';
+    img.src = nextUrl;
+  }, [sessions]);
 
   const activeIdx = sessions.length > 0 ? heroIndex % sessions.length : 0;
   const session = sessions[activeIdx];
@@ -1448,11 +1486,13 @@ function StyleSquareCard({
 interface NetflixHomeShellProps {
   initialSessions: WorshipSession[];
   weeklyTopSlugs?: string[];
+  initialRecados?: ChurchRecado[];
 }
 
 export default function NetflixHomeShell({
   initialSessions,
   weeklyTopSlugs = [],
+  initialRecados = [],
 }: NetflixHomeShellProps) {
   const router = useRouter();
   const { deviceId, favorites, progress, refresh } = useSupabaseAccount();
@@ -1462,6 +1502,26 @@ export default function NetflixHomeShell({
     openWorshipContextMenu,
     openChurchModal,
   } = useGlobalPlayer();
+
+  const [recados, setRecados] = useState<ChurchRecado[]>(initialRecados);
+  const [selectedCalendarRecado, setSelectedCalendarRecado] =
+    useState<ChurchRecado | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    fetch('/api/recados', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { recados?: ChurchRecado[] } | null) => {
+        if (!mounted || !Array.isArray(data?.recados)) return;
+        setRecados(data.recados);
+      })
+      .catch(() => {
+        // Keep initial SSR recados on transient network error
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     primeSessionCache(initialSessions);
@@ -1767,7 +1827,52 @@ export default function NetflixHomeShell({
     return set;
   }, [lastWeekSlugSet, top10SlugSet]);
 
-  // 5. Ouça por Cultos
+  const [recadoNowTs, setRecadoNowTs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const updateNow = () => setRecadoNowTs(Date.now());
+    const raf = requestAnimationFrame(updateNow);
+    const interval = window.setInterval(updateNow, 60_000);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const upcomingRecados = useMemo(
+    () => (recadoNowTs === null ? [] : getUpcomingRecados(recados, recadoNowTs)),
+    [recados, recadoNowTs]
+  );
+
+  const highlightedRecado24h = useMemo(
+    () =>
+      recadoNowTs === null
+        ? null
+        : getNextHighlightedRecadoWithin24h(recados, recadoNowTs),
+    [recados, recadoNowTs]
+  );
+
+  // Preload upcoming 24h banner image silently on Home mount
+  useEffect(() => {
+    if (recadoNowTs === null || typeof Image === 'undefined') return;
+    const target =
+      getNextBannerRecadoWithin24h(recados, recadoNowTs) || highlightedRecado24h;
+    if (!target?.imageUrl) return;
+    const img = new window.Image();
+    img.referrerPolicy = 'no-referrer';
+    img.src = target.imageUrl;
+  }, [recados, recadoNowTs, highlightedRecado24h]);
+
+  const normalizeMatchKey = useCallback((raw: string) => {
+    return (raw || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\bculto\s+(de|da|do)\b/g, '')
+      .trim();
+  }, []);
+
+  // 5. Ouça por Cultos (if an upcoming recado within 24h matches, reorder that culto FIRST!)
   const cultoTypes = useMemo(() => {
     const map = new Map<string, WorshipSession[]>();
     for (const s of initialSessions) {
@@ -1775,10 +1880,66 @@ export default function NetflixHomeShell({
       if (!map.has(label)) map.set(label, []);
       map.get(label)!.push(s);
     }
-    return Array.from(map.entries())
-      .map(([label, list]) => ({ label, list }))
+    const base = Array.from(map.entries())
+      .map(([label, list]) => ({ label, list, isHighlighted: false }))
       .sort((a, b) => b.list.length - a.list.length);
-  }, [initialSessions]);
+
+    if (highlightedRecado24h) {
+      const targetKey = normalizeMatchKey(
+        highlightedRecado24h.serviceTypeMatch || highlightedRecado24h.title
+      );
+      if (targetKey) {
+        const matchIdx = base.findIndex((item) => {
+          const itemKey = normalizeMatchKey(item.label);
+          return (
+            itemKey.includes(targetKey) ||
+            targetKey.includes(itemKey)
+          );
+        });
+        if (matchIdx >= 0) {
+          const [matched] = base.splice(matchIdx, 1);
+          matched.isHighlighted = true;
+          base.unshift(matched);
+        }
+      }
+    }
+    return base;
+  }, [initialSessions, highlightedRecado24h, normalizeMatchKey]);
+
+  const handlePlayNoticePlaylist = useCallback(
+    (targetRecado: ChurchRecado) => {
+      setSelectedCalendarRecado(null);
+      const { kind, value } = targetRecado.playlistTarget;
+      const normVal = normalizeMatchKey(value);
+      let pool: WorshipSession[] = [];
+
+      if (kind === 'culto' && normVal) {
+        pool = initialSessions.filter((s) =>
+          normalizeMatchKey(s.badgeLabel || '').includes(normVal)
+        );
+      } else if (kind === 'style' && normVal) {
+        pool = initialSessions.filter((s) =>
+          normalizeMatchKey(s.styleCategory?.name || '').includes(normVal)
+        );
+      } else if (kind === 'recent') {
+        pool = sessionsByDateDesc.slice(0, 12);
+      }
+      if (pool.length === 0) {
+        pool = sessionsByDateDesc;
+      }
+      if (pool.length === 0) return;
+
+      const chosen = pool[0];
+      setCustomQueueOrder(
+        pool.map((s) => s.slug),
+        catalogNav,
+        chosen.slug
+      );
+      playSession(chosen, { autoplay: true, freshQueue: false });
+      router.push(withAutoplayHref(chosen.href, chosen.slug, true));
+    },
+    [catalogNav, initialSessions, normalizeMatchKey, playSession, router, sessionsByDateDesc]
+  );
 
   // 6 & 8. Top 2 Estilos (strictly deduplicated against Recentes & Top 10)
   const { primaryStyle, secondaryStyle } = useMemo(() => {
@@ -1942,7 +2103,7 @@ export default function NetflixHomeShell({
             </div>
           )}
 
-          {/* 5. OUÇA POR CULTOS (always starts at left edge!) */}
+          {/* 5. OUÇA POR CULTOS (always starts at left edge; highlights upcoming 24h culto first) */}
           {cultoTypes.length > 0 && (
             <DraggableRail
               showHeader
@@ -1952,19 +2113,82 @@ export default function NetflixHomeShell({
             >
               {cultoTypes.map((ct, idx) => {
                 const idn = getCultoIdentity(ct.label, idx);
+                const highlightPalette =
+                  ct.isHighlighted && highlightedRecado24h
+                    ? getRecadoPalette(highlightedRecado24h.palettePreset)
+                    : null;
                 return (
                   <motion.button
                     key={`culto-${ct.label}`}
                     type="button"
                     whileTap={isLite ? undefined : { scale: 0.95 }}
                     onClick={() => handlePlayCultoType(ct.list)}
-                    className={`snap-start shrink-0 w-[64vw] max-w-[260px] sm:w-[216px] aspect-[16/10] rounded-[20px] ${idn.gradientClass} border border-white/10 shadow-md hover:shadow-xl hover:scale-[1.02] transition-all flex items-center justify-center p-5 text-center cursor-pointer focus:outline-none`}
+                    style={
+                      highlightPalette
+                        ? ({
+                            backgroundImage: highlightPalette.cssGradient,
+                            '--rec-pulse-glow': highlightPalette.glow,
+                          } as React.CSSProperties)
+                        : undefined
+                    }
+                    className={`snap-start shrink-0 w-[64vw] max-w-[260px] sm:w-[216px] aspect-[16/10] rounded-[20px] ${
+                      highlightPalette
+                        ? 'animate-rec-culto-highlight border border-white/30'
+                        : `${idn.gradientClass} border border-white/10 shadow-md hover:shadow-xl`
+                    } hover:scale-[1.02] transition-all flex items-center justify-center p-5 text-center cursor-pointer focus:outline-none`}
                   >
                     <span
                       className={`${idn.fontClass} ${idn.trackingClass} leading-none drop-shadow-sm`}
                     >
                       {idn.displayText}
                     </span>
+                  </motion.button>
+                );
+              })}
+            </DraggableRail>
+          )}
+
+          {/* AGENDA DA IGREJA (ocultada completamente quando não há recados futuros) */}
+          {upcomingRecados.length > 0 && (
+            <DraggableRail
+              showHeader
+              title="Semana da Igreja"
+              href="/busca?panel=agenda"
+              isLite={isLite}
+              innerClassName="flex gap-3.5 sm:gap-4"
+            >
+              {upcomingRecados.map((item) => {
+                const palette = getRecadoPalette(item.palettePreset);
+                return (
+                  <motion.button
+                    key={`recado-home-${item.id}`}
+                    type="button"
+                    whileTap={isLite ? undefined : { scale: 0.96 }}
+                    onClick={() => setSelectedCalendarRecado(item)}
+                    className="group snap-start shrink-0 w-[148px] sm:w-[168px] text-left rounded-2xl overflow-hidden bg-white dark:bg-[#191614] border border-outline/40 dark:border-white/10 shadow-sm hover:shadow-md transition-all cursor-pointer focus:outline-none"
+                  >
+                    <div
+                      className="relative aspect-[3/4] w-full overflow-hidden"
+                      style={{ backgroundColor: palette.secondary }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={item.imageUrl || CHURCH_LOGO_URL}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                      />
+                    </div>
+                    <div className="p-2.5 sm:p-3">
+                      <p className="font-sans text-[13px] font-bold text-on-surface dark:text-[#F5F1ED] truncate leading-tight">
+                        {item.prefixLabel ? `${item.prefixLabel} ` : ''}
+                        {item.title}
+                      </p>
+                      <p className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate mt-0.5 tabular-nums">
+                        {formatRecadoShortWeekday(item, recadoNowTs ?? undefined)}
+                      </p>
+                    </div>
                   </motion.button>
                 );
               })}
@@ -2087,6 +2311,18 @@ export default function NetflixHomeShell({
             </DraggableRail>
           )}
         </main>
+
+        <AnimatePresence>
+          {selectedCalendarRecado && (
+            <ChurchNoticeBanner
+              recado={selectedCalendarRecado}
+              allRecados={recados}
+              unlimited
+              onDismiss={() => setSelectedCalendarRecado(null)}
+              onPlayTargetPlaylist={handlePlayNoticePlaylist}
+            />
+          )}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

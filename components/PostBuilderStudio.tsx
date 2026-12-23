@@ -50,6 +50,7 @@ import {
   Eye,
   RefreshCw,
   Sliders,
+  Bell,
 } from 'lucide-react';
 import {
   WorshipSession,
@@ -103,8 +104,9 @@ interface EditableTrack {
 
 type StudioTab = 'editor' | 'preview' | 'html';
 import AudioRemasterStudio from './AudioRemasterStudio';
+import RecadosAdminManager from './RecadosAdminManager';
 
-type AdminWorkspace = 'crm' | 'users' | 'studio' | 'new-manager' | 'remaster' | 'stats';
+type AdminWorkspace = 'crm' | 'users' | 'studio' | 'new-manager' | 'recados' | 'remaster' | 'stats';
 
 function createDefaultTracks(): EditableTrack[] {
   return [
@@ -1507,6 +1509,11 @@ export default function PostBuilderStudio() {
                 icon: Sparkles,
               },
               {
+                id: 'recados' as const,
+                label: 'Recados',
+                icon: Bell,
+              },
+              {
                 id: 'remaster' as const,
                 label: 'Remasterização',
                 icon: Sliders,
@@ -1598,12 +1605,13 @@ export default function PostBuilderStudio() {
           </div>
         </div>
 
-        <div className="px-4 pb-2.5 grid grid-cols-6 gap-1">
+        <div className="px-4 pb-2.5 grid grid-cols-7 gap-1">
           {[
             { id: 'crm' as const, label: 'CRM' },
             { id: 'users' as const, label: 'Contas' },
             { id: 'studio' as const, label: 'Antigo' },
             { id: 'new-manager' as const, label: 'Novo' },
+            { id: 'recados' as const, label: 'Agenda' },
             { id: 'remaster' as const, label: 'Áudio' },
             { id: 'stats' as const, label: 'Stats' },
           ].map((tab) => (
@@ -1638,6 +1646,8 @@ export default function PostBuilderStudio() {
                 ? 'Gerencie contas Google cadastradas no Supabase, edite nomes e veja os louvores ouvidos.'
                 : workspace === 'new-manager'
                 ? `Gerenciador Novo passo a passo com ondas visuais (${catalogSessions.length} louvores).`
+                : workspace === 'recados'
+                ? 'Crie e publique no GitHub (recados.json) o calendário e banner de recados da igreja.'
                 : workspace === 'remaster'
                 ? 'Equalizador visual ao vivo, presets por cantor, conversão em .opus e envio para o Cloudflare R2.'
                 : workspace === 'stats'
@@ -1731,6 +1741,11 @@ export default function PostBuilderStudio() {
             onDismissGithubNotice={() => setGithubSyncNotice(null)}
             onExportJson={handleExportBackupJson}
           />
+        )}
+
+        {/* WORKSPACE 3B1: RECADOS & CALENDÁRIO DA IGREJA */}
+        {workspace === 'recados' && (
+          <RecadosAdminManager catalogSessions={catalogSessions} />
         )}
 
         {/* WORKSPACE 3B2: REMASTERIZAÇÃO POR CANTOR */}

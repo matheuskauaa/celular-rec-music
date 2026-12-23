@@ -59,6 +59,15 @@ import {
   upsertLocalListeningProgress,
 } from '@/lib/listening-store';
 import FirstVisitOnboardingModal from './FirstVisitOnboardingModal';
+import ChurchNoticeBanner, {
+  hasSeenBannerToday,
+  markBannerSeenToday,
+} from './ChurchNoticeBanner';
+import {
+  ChurchRecado,
+  getNextBannerRecadoWithin24h,
+} from '@/lib/recados-types';
+import { classifyWorshipStyle } from '@/lib/worship-data';
 import {
   applyPerfModeToDocument,
   resolveEffectivePerfMode,
@@ -222,6 +231,33 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const lastLocalFlushAtRef = useRef(0);
   const lastCloudFlushAtRef = useRef(0);
   const sessionCacheRef = useRef<Map<string, WorshipSession>>(new Map());
+  const [churchRecados, setChurchRecados] = useState<ChurchRecado[]>([]);
+  const [activeNoticeBanner, setActiveNoticeBanner] = useState<{
+    recado: ChurchRecado;
+    pendingPlay?: { session: WorshipSession; opts: PlaySessionOptions };
+    unlimited: boolean;
+  } | null>(null);
+
+  // Fetch church notices & preload closest 24h banner image immediately
+  useEffect(() => {
+    let mounted = true;
+    fetch('/api/recados', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { recados?: ChurchRecado[] } | null) => {
+        if (!mounted || !Array.isArray(data?.recados)) return;
+        setChurchRecados(data.recados);
+        const nextBanner = getNextBannerRecadoWithin24h(data.recados);
+        if (nextBanner?.imageUrl) {
+          const img = new Image();
+          img.referrerPolicy = 'no-referrer';
+          img.src = nextBanner.imageUrl;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const setPresentationMode = useCallback((active: boolean) => {
     presentationModeRef.current = active;
@@ -592,13 +628,91 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
 
   const playSession = useCallback(
     (session: WorshipSession, opts: PlaySessionOptions = {}) => {
+      const onAdminRoute = Boolean(pathname?.startsWith('/criar'));
+      // Show church notice banner once per day before the very first song plays (if event is within 24h)
+      if (!opts.fromMiniPlayer && !onAdminRoute && churchRecados.length > 0) {
+        const nextBanner = getNextBannerRecadoWithin24h(churchRecados);
+        if (nextBanner && !hasSeenBannerToday(nextBanner.id)) {
+          markBannerSeenToday(nextBanner.id);
+          setActiveNoticeBanner({
+            recado: nextBanner,
+            pendingPlay: {
+              session,
+              opts: { ...opts, autoplay: opts.autoplay ?? true },
+            },
+            unlimited: false,
+          });
+          return;
+        }
+      }
       loadSessionIntoEngine(
         session,
         { ...opts, autoplay: opts.autoplay ?? true },
         true
       );
     },
-    [loadSessionIntoEngine]
+    [churchRecados, loadSessionIntoEngine, pathname]
+  );
+
+  const handleDismissNoticeBanner = useCallback(() => {
+    const pending = activeNoticeBanner?.pendingPlay;
+    setActiveNoticeBanner(null);
+    if (pending) {
+      loadSessionIntoEngine(pending.session, pending.opts, true);
+    }
+  }, [activeNoticeBanner, loadSessionIntoEngine]);
+
+  const handlePlayNoticePlaylist = useCallback(
+    (recado: ChurchRecado) => {
+      setActiveNoticeBanner(null);
+      const cached = Array.from(sessionCacheRef.current.values());
+      const norm = (v: string) =>
+        (v || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .trim();
+
+      const target = recado.playlistTarget;
+      let matching: WorshipSession[] = [];
+      if (target.kind === 'culto' && target.value) {
+        const q = norm(target.value);
+        matching = cached.filter((s) => norm(s.badgeLabel || '').includes(q));
+      } else if (target.kind === 'style' && target.value) {
+        matching = cached.filter(
+          (s) => classifyWorshipStyle(s.styleCategory?.name) === target.value
+        );
+      } else if (target.kind === 'recent') {
+        matching = [...cached].sort(
+          (a, b) =>
+            Date.parse(b.recordedIsoDate || b.createdAt || '') -
+            Date.parse(a.recordedIsoDate || a.createdAt || '')
+        );
+      } else {
+        matching = cached;
+      }
+
+      if (matching.length > 0) {
+        loadSessionIntoEngine(
+          matching[0],
+          { autoplay: true, freshQueue: true },
+          true
+        );
+        return;
+      }
+
+      // Fallback cleanly to Search page filtered by that category
+      if (target.kind === 'culto') {
+        router.push('/busca?panel=cultos');
+      } else if (target.kind === 'style') {
+        router.push('/busca?panel=styles');
+      } else if (target.kind === 'recent') {
+        router.push('/busca?panel=recent');
+      } else {
+        router.push('/busca');
+      }
+    },
+    [loadSessionIntoEngine, router]
   );
 
   const syncRouteSession = useCallback(
@@ -1884,6 +1998,20 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
         forceOpen={preferencesModalOpen}
         onClose={() => setPreferencesModalOpen(false)}
       />
+
+      {/* Full-screen Church Notice / Recado banner (once per day before first song) */}
+      <AnimatePresence>
+        {activeNoticeBanner && (
+          <ChurchNoticeBanner
+            key={activeNoticeBanner.recado.id}
+            recado={activeNoticeBanner.recado}
+            allRecados={churchRecados}
+            unlimited={activeNoticeBanner.unlimited}
+            onDismiss={handleDismissNoticeBanner}
+            onPlayTargetPlaylist={handlePlayNoticePlaylist}
+          />
+        )}
+      </AnimatePresence>
       </GlobalPlayerTimeContext.Provider>
     </GlobalPlayerContext.Provider>
   );

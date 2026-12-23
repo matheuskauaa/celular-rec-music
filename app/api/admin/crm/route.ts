@@ -166,11 +166,19 @@ export async function GET(req: NextRequest) {
             const id = String(prof.device_id || '');
             const dtype = String(prof.device_type || 'Dispositivo');
             const ip = String(prof.ip_address || '');
+            const rawPhone = String(
+              prof.phone_number || (id.startsWith('wa-') ? id.slice(3) : '')
+            ).trim();
+            const contactParts = [
+              rawPhone ? `WhatsApp +${rawPhone}` : '',
+              dtype,
+              ip ? `IP ${ip}` : '',
+            ].filter(Boolean);
             const totalListenSeconds = Number(prof.total_listen_seconds || 0);
             const totalPlays = Number(prof.total_plays || 0);
             return {
               id,
-              email: ip ? `${dtype} · IP ${ip}` : dtype,
+              email: contactParts.join(' · '),
               fullName: String(prof.device_name || dtype || 'Dispositivo'),
               avatarUrl: '',
               deviceType: dtype,

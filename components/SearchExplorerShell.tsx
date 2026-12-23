@@ -23,6 +23,14 @@ import {
   X,
   ListOrdered,
 } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
+import {
+  ChurchRecado,
+  formatRecadoShortWeekday,
+  getRecadoPalette,
+  getUpcomingRecados,
+} from '@/lib/recados-types';
+import ChurchNoticeBanner from './ChurchNoticeBanner';
 import {
   WorshipSession,
   PlayerThemeMode,
@@ -53,7 +61,20 @@ import {
 const LEGACY_HOME_THEME_KEY = 'rec-music-home-theme-v2';
 const emptySubscribe = () => () => {};
 
-type ExplorerPanel = 'overview' | 'calendar' | 'ministries' | 'styles' | 'recent';
+type ExplorerPanel =
+  | 'overview'
+  | 'calendar'
+  | 'agenda'
+  | 'ministries'
+  | 'cultos'
+  | 'styles'
+  | 'harpa'
+  | 'top'
+  | 'pray'
+  | 'celebrate'
+  | 'ceia'
+  | 'classic'
+  | 'recent';
 
 const MONTH_NAMES_PT = [
   'Janeiro',
@@ -128,6 +149,110 @@ function getSessionIsoDay(session: WorshipSession): string | null {
   );
   if (!parsed) return null;
   return toIsoDateString(parsed);
+}
+
+function extractHarpaNumber(session: WorshipSession): number {
+  const haystack = `${session.titleParts.join(' ')} ${session.tracks
+    .map((t) => t.title)
+    .join(' ')}`;
+  const match =
+    /(?:harpa(?:\s+crista)?|hc|hino)?\s*[#nº°.\-]*\s*(\d{1,3})\b/i.exec(haystack);
+  if (match) {
+    const n = Number(match[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 640) return n;
+  }
+  return 9999;
+}
+
+function pickUniqueImages(sessions: WorshipSession[], limit = 4): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const s of sessions) {
+    const url = (s.ministry?.imageUrl || '').trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push(url);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function CollageTile({
+  title,
+  tintColor,
+  gradientCss,
+  images,
+  onClick,
+  wide = false,
+}: {
+  title: string;
+  tintColor: string;
+  gradientCss: string;
+  images: string[];
+  onClick: () => void;
+  wide?: boolean;
+}) {
+  const collageImgs =
+    images.length >= 4
+      ? images.slice(0, 4)
+      : images.length > 0
+      ? [0, 1, 2, 3].map((i) => images[i % images.length])
+      : [];
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{ backgroundColor: tintColor }}
+      className={`group relative ${
+        wide
+          ? 'w-full h-[104px] sm:h-[118px] rounded-[22px]'
+          : 'w-full aspect-[16/10] sm:aspect-[16/9.5] rounded-[20px]'
+      } overflow-hidden text-left shadow-[0_12px_28px_-14px_rgba(0,0,0,0.4)] hover:scale-[1.015] active:scale-[0.985] transition-transform duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80`}
+    >
+      {/* Subtle 2x2 photo collage tinted in the card color */}
+      {collageImgs.length > 0 && (
+        <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-[1.5px] opacity-55 mix-blend-luminosity scale-[1.01] group-hover:scale-[1.06] transition-transform duration-500 pointer-events-none">
+          {collageImgs.map((src, idx) => (
+            <div key={`${title}-img-${idx}`} className="w-full h-full overflow-hidden">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={src}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover object-top"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Color tint & bottom legibility wash */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{ backgroundImage: gradientCss }}
+      />
+      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent pointer-events-none" />
+
+      {/* Minimal crisp white title only */}
+      <div
+        className={`relative z-10 h-full w-full flex flex-col justify-end ${
+          wide ? 'p-5 sm:p-6' : 'p-3.5 sm:p-4'
+        }`}
+      >
+        <h2
+          className={`font-sans ${
+            wide ? 'text-[22px] sm:text-[26px]' : 'text-[16px] sm:text-[18.5px]'
+          } font-extrabold text-white tracking-[-0.01em] leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]`}
+        >
+          {title}
+        </h2>
+      </div>
+    </button>
+  );
 }
 
 function getSessionSortTs(session: WorshipSession): number {
@@ -245,11 +370,15 @@ function SearchSongLink({
 interface SearchExplorerShellProps {
   initialSessions: WorshipSession[];
   initialPanel?: ExplorerPanel;
+  weeklyTopSlugs?: string[];
+  initialRecados?: ChurchRecado[];
 }
 
 export default function SearchExplorerShell({
   initialSessions,
   initialPanel = 'overview',
+  weeklyTopSlugs = [],
+  initialRecados = [],
 }: SearchExplorerShellProps) {
   const router = useRouter();
   const {
@@ -261,6 +390,33 @@ export default function SearchExplorerShell({
   const [query, setQuery] = useState('');
   const [activePanel, setActivePanel] = useState<ExplorerPanel>(initialPanel);
   const [selectedStyleBucket, setSelectedStyleBucket] = useState<string | null>(null);
+  const [selectedCultoLabel, setSelectedCultoLabel] = useState<string | null>(null);
+  const [recados, setRecados] = useState<ChurchRecado[]>(initialRecados);
+  const [selectedRecadoBanner, setSelectedRecadoBanner] = useState<ChurchRecado | null>(
+    null
+  );
+  const [nowTs, setNowTs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setNowTs(Date.now()));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    fetch('/api/recados', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { recados?: ChurchRecado[] } | null) => {
+        if (!mounted || !Array.isArray(data?.recados)) return;
+        setRecados(data.recados);
+      })
+      .catch(() => {
+        // Keep initial SSR recados
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     primeSessionCache(initialSessions);
@@ -271,6 +427,7 @@ export default function SearchExplorerShell({
       setQuery('');
       setActivePanel('overview');
       setSelectedStyleBucket(null);
+      setSelectedCultoLabel(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
     window.addEventListener('rec-music-reset-search', handleReset);
@@ -712,6 +869,263 @@ export default function SearchExplorerShell({
     return stylesList.find((g) => g.id === selectedStyleBucket) || stylesList[0] || null;
   }, [selectedStyleBucket, stylesList]);
 
+  // Upcoming church recados
+  const upcomingRecados = useMemo(
+    () => (nowTs === null ? [] : getUpcomingRecados(recados, nowTs)),
+    [recados, nowTs]
+  );
+
+  // Tipos de culto grouped dynamically
+  const cultoGroups = useMemo(() => {
+    const map = new Map<string, WorshipSession[]>();
+    for (const s of chronologicalDesc) {
+      const label = (s.badgeLabel || 'Culto ao Vivo').trim();
+      if (!map.has(label)) map.set(label, []);
+      map.get(label)!.push(s);
+    }
+    return Array.from(map.entries())
+      .map(([label, sessions]) => ({ label, sessions }))
+      .sort((a, b) => b.sessions.length - a.sessions.length);
+  }, [chronologicalDesc]);
+
+  const activeCultoGroup = useMemo(() => {
+    if (!selectedCultoLabel) return cultoGroups[0] || null;
+    return (
+      cultoGroups.find((g) => g.label === selectedCultoLabel) ||
+      cultoGroups[0] ||
+      null
+    );
+  }, [selectedCultoLabel, cultoGroups]);
+
+  // Harpa Cristã hymns sorted by number
+  const harpaSessions = useMemo(() => {
+    return chronologicalDesc
+      .filter((s) => {
+        const bucket = classifyWorshipStyle(s.styleCategory?.name);
+        if (bucket === 'harpa') return true;
+        const norm = normalizeSearchText(
+          `${s.styleCategory?.name || ''} ${s.titleParts.join(' ')}`
+        );
+        return norm.includes('harpa');
+      })
+      .sort((a, b) => extractHarpaNumber(a) - extractHarpaNumber(b));
+  }, [chronologicalDesc]);
+
+  // Top 10 mais vistos da semana
+  const topWeeklySessions = useMemo(() => {
+    const bySlug = new Map(chronologicalDesc.map((s) => [s.slug, s]));
+    const picked: WorshipSession[] = [];
+    const seen = new Set<string>();
+    for (const slug of weeklyTopSlugs) {
+      const found = bySlug.get(slug);
+      if (found && !seen.has(found.slug)) {
+        picked.push(found);
+        seen.add(found.slug);
+      }
+      if (picked.length >= 10) break;
+    }
+    if (picked.length < 10) {
+      for (const s of chronologicalDesc) {
+        if (!seen.has(s.slug)) {
+          picked.push(s);
+          seen.add(s.slug);
+        }
+        if (picked.length >= 10) break;
+      }
+    }
+    return picked.slice(0, 10);
+  }, [chronologicalDesc, weeklyTopSlugs]);
+
+  // Para orar (calmos)
+  const praySessions = useMemo(() => {
+    return chronologicalDesc.filter((s) => {
+      const rhythm = resolveSessionRhythm(s);
+      const rStart = normalizeSearchText(rhythm.start);
+      const rEnd = normalizeSearchText(rhythm.end);
+      return rStart.includes('calmo') || rEnd.includes('calmo');
+    });
+  }, [chronologicalDesc]);
+
+  // Para celebrar (animados, avivamento e festa)
+  const celebrateSessions = useMemo(() => {
+    return chronologicalDesc.filter((s) => {
+      const bucket = classifyWorshipStyle(s.styleCategory?.name);
+      if (bucket === 'animated') return true;
+      const rhythm = resolveSessionRhythm(s);
+      const norm = normalizeSearchText(
+        `${s.badgeLabel || ''} ${s.styleCategory?.name || ''} ${rhythm.start} ${
+          rhythm.end
+        }`
+      );
+      return (
+        norm.includes('animad') ||
+        norm.includes('avivamento') ||
+        norm.includes('festa') ||
+        norm.includes('celebrac') ||
+        norm.includes('jubilo')
+      );
+    });
+  }, [chronologicalDesc]);
+
+  // Santa Ceia (ceia e comunhão)
+  const ceiaSessions = useMemo(() => {
+    return chronologicalDesc.filter((s) => {
+      const norm = normalizeSearchText(
+        `${s.badgeLabel || ''} ${s.styleCategory?.name || ''} ${s.titleParts.join(
+          ' '
+        )} ${s.tracks.map((t) => t.title).join(' ')}`
+      );
+      return norm.includes('ceia') || norm.includes('comunhao');
+    });
+  }, [chronologicalDesc]);
+
+  // Clássicos (classic bucket)
+  const classicSessions = useMemo(() => {
+    return chronologicalDesc.filter(
+      (s) => classifyWorshipStyle(s.styleCategory?.name) === 'classic'
+    );
+  }, [chronologicalDesc]);
+
+  const handlePlayNoticePlaylist = useCallback(
+    (targetRecado: ChurchRecado) => {
+      setSelectedRecadoBanner(null);
+      const { kind, value } = targetRecado.playlistTarget;
+      const normVal = normalizeSearchText(value).replace(
+        /\bculto\s+(de|da|do)\b/g,
+        ''
+      ).trim();
+      let pool: WorshipSession[] = [];
+      if (kind === 'culto' && normVal) {
+        pool = chronologicalDesc.filter((s) =>
+          normalizeSearchText(s.badgeLabel || '').includes(normVal)
+        );
+      } else if (kind === 'style' && normVal) {
+        pool = chronologicalDesc.filter((s) =>
+          normalizeSearchText(s.styleCategory?.name || '').includes(normVal)
+        );
+      } else if (kind === 'recent') {
+        pool = chronologicalDesc.slice(0, 12);
+      }
+      if (pool.length === 0) pool = chronologicalDesc;
+      launchOrderedPlayback(pool);
+    },
+    [chronologicalDesc, launchOrderedPlayback]
+  );
+
+  // Dynamic 2x2 photo collage tiles matching the Apple-Music-style vibrant palette
+  const exploreTiles = useMemo(() => {
+    const agendaImgs = [
+      ...upcomingRecados.map((r) => r.imageUrl).filter(Boolean),
+      ...pickUniqueImages(chronologicalDesc, 4),
+    ].slice(0, 4);
+
+    return [
+      {
+        panel: 'ministries' as ExplorerPanel,
+        title: 'Ministros',
+        tintColor: '#1E293B',
+        gradientCss: 'linear-gradient(135deg, rgba(15,23,42,0.78), rgba(51,65,85,0.52))',
+        images: ministriesList.map((m) => m.imageUrl).filter(Boolean).slice(0, 4),
+      },
+      {
+        panel: 'calendar' as ExplorerPanel,
+        title: 'Calendário',
+        tintColor: '#D94E18',
+        gradientCss: 'linear-gradient(135deg, rgba(194,65,12,0.82), rgba(234,88,12,0.48))',
+        images: agendaImgs,
+      },
+      {
+        panel: 'cultos' as ExplorerPanel,
+        title: 'Tipos de culto',
+        tintColor: '#9F1239',
+        gradientCss: 'linear-gradient(135deg, rgba(136,19,55,0.82), rgba(225,29,72,0.45))',
+        images: pickUniqueImages(
+          cultoGroups.flatMap((g) => g.sessions.slice(0, 1)),
+          4
+        ),
+      },
+      {
+        panel: 'styles' as ExplorerPanel,
+        title: 'Estilos',
+        tintColor: '#047857',
+        gradientCss: 'linear-gradient(135deg, rgba(6,95,70,0.84), rgba(16,185,129,0.44))',
+        images: pickUniqueImages(
+          stylesList.flatMap((g) => g.sessions.slice(0, 1)),
+          4
+        ),
+      },
+      {
+        panel: 'harpa' as ExplorerPanel,
+        title: 'Harpa Cristã',
+        tintColor: '#1D4ED8',
+        gradientCss: 'linear-gradient(135deg, rgba(30,58,138,0.84), rgba(59,130,246,0.46))',
+        images: pickUniqueImages(
+          harpaSessions.length > 0 ? harpaSessions : chronologicalDesc,
+          4
+        ),
+      },
+      {
+        panel: 'top' as ExplorerPanel,
+        title: 'Top mais vistos',
+        tintColor: '#B45309',
+        gradientCss: 'linear-gradient(135deg, rgba(146,64,14,0.84), rgba(245,158,11,0.48))',
+        images: pickUniqueImages(topWeeklySessions, 4),
+      },
+      {
+        panel: 'pray' as ExplorerPanel,
+        title: 'Para orar',
+        tintColor: '#5B21B6',
+        gradientCss: 'linear-gradient(135deg, rgba(76,29,149,0.84), rgba(139,92,246,0.46))',
+        images: pickUniqueImages(
+          praySessions.length > 0 ? praySessions : chronologicalDesc,
+          4
+        ),
+      },
+      {
+        panel: 'celebrate' as ExplorerPanel,
+        title: 'Para celebrar',
+        tintColor: '#BE185D',
+        gradientCss: 'linear-gradient(135deg, rgba(157,23,77,0.84), rgba(236,72,153,0.45))',
+        images: pickUniqueImages(
+          celebrateSessions.length > 0 ? celebrateSessions : chronologicalDesc,
+          4
+        ),
+      },
+      {
+        panel: 'ceia' as ExplorerPanel,
+        title: 'Santa Ceia',
+        tintColor: '#7F1D1D',
+        gradientCss: 'linear-gradient(135deg, rgba(69,10,10,0.86), rgba(185,28,28,0.48))',
+        images: pickUniqueImages(
+          ceiaSessions.length > 0 ? ceiaSessions : chronologicalDesc,
+          4
+        ),
+      },
+      {
+        panel: 'classic' as ExplorerPanel,
+        title: 'Clássicos',
+        tintColor: '#7C2D12',
+        gradientCss: 'linear-gradient(135deg, rgba(67,20,7,0.86), rgba(217,119,6,0.46))',
+        images: pickUniqueImages(
+          classicSessions.length > 0 ? classicSessions : chronologicalDesc,
+          4
+        ),
+      },
+    ];
+  }, [
+    upcomingRecados,
+    chronologicalDesc,
+    ministriesList,
+    cultoGroups,
+    stylesList,
+    harpaSessions,
+    topWeeklySessions,
+    praySessions,
+    celebrateSessions,
+    ceiaSessions,
+    classicSessions,
+  ]);
+
   const isSearching = query.trim().length > 0;
   const isOverviewMode = activePanel === 'overview' || isSearching;
 
@@ -880,108 +1294,32 @@ export default function SearchExplorerShell({
             )}
           </section>
         ) : activePanel === 'overview' ? (
-          /* QUATRO QUADRADOS: 2 COLUNAS × 2 LINHAS */
-          <section className="grid grid-cols-2 gap-3.5 sm:gap-5">
-            {/* 1. Calendário de Cultos */}
-            <button
-              type="button"
-              onClick={() => setActivePanel('calendar')}
-              className="group relative aspect-square sm:aspect-[5/4] rounded-3xl p-4 sm:p-6 text-left overflow-hidden bg-gradient-to-br from-[#C2410C] via-[#D94E18] to-[#9A3412] text-white shadow-[0_18px_40px_-14px_rgba(194,65,12,0.5)] hover:scale-[1.015] active:scale-[0.985] transition-transform cursor-pointer flex flex-col justify-between"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center">
-                  <Calendar className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
-                </div>
-                <span className="font-condensed text-[11px] uppercase tracking-wider font-bold text-white/85 tabular-nums">
-                  {calendarData.byDay.size}{' '}
-                  {calendarData.byDay.size === 1 ? 'data' : 'datas'}
-                </span>
-              </div>
-              <div>
-                <h2 className="font-display text-[22px] sm:text-[28px] leading-none uppercase tracking-wide">
-                  Calendário
-                </h2>
-                <p className="font-sans text-[12px] sm:text-[13px] text-white/85 mt-1.5 line-clamp-2">
-                  Escolha o dia exato do culto para ouvir os louvores daquela data
-                </p>
-              </div>
-            </button>
-
-            {/* 2. Vozes do Altar (Quem ministra) */}
-            <button
-              type="button"
-              onClick={() => setActivePanel('ministries')}
-              className="group relative aspect-square sm:aspect-[5/4] rounded-3xl p-4 sm:p-6 text-left overflow-hidden bg-gradient-to-br from-[#1E293B] via-[#0F172A] to-[#020617] text-white shadow-[0_18px_40px_-14px_rgba(15,23,42,0.45)] hover:scale-[1.015] active:scale-[0.985] transition-transform cursor-pointer flex flex-col justify-between border border-white/10"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/12 border border-white/15 flex items-center justify-center">
-                  <Mic2 className="w-5 h-5 sm:w-6 sm:h-6 text-[#FF8A5B]" />
-                </div>
-                <span className="font-condensed text-[11px] uppercase tracking-wider font-bold text-white/80 tabular-nums">
-                  {ministriesList.length}{' '}
-                  {ministriesList.length === 1 ? 'ministro' : 'ministros'}
-                </span>
-              </div>
-              <div>
-                <h2 className="font-display text-[22px] sm:text-[28px] leading-none uppercase tracking-wide">
-                  Vozes do Altar
-                </h2>
-                <p className="font-sans text-[12px] sm:text-[13px] text-white/80 mt-1.5 line-clamp-2">
-                  Ouça as ministrações filtrando por quem conduziu o louvor
-                </p>
-              </div>
-            </button>
-
-            {/* 3. Estilos de Adoração */}
-            <button
-              type="button"
-              onClick={() => setActivePanel('styles')}
-              className="group relative aspect-square sm:aspect-[5/4] rounded-3xl p-4 sm:p-6 text-left overflow-hidden bg-gradient-to-br from-[#065F46] via-[#047857] to-[#064E3B] text-white shadow-[0_18px_40px_-14px_rgba(4,120,87,0.45)] hover:scale-[1.015] active:scale-[0.985] transition-transform cursor-pointer flex flex-col justify-between"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center">
-                  <Disc3 className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
-                </div>
-                <span className="font-condensed text-[11px] uppercase tracking-wider font-bold text-white/85 tabular-nums">
-                  {stylesList.length} {stylesList.length === 1 ? 'estilo' : 'estilos'}
-                </span>
-              </div>
-              <div>
-                <h2 className="font-display text-[22px] sm:text-[28px] leading-none uppercase tracking-wide">
-                  Estilos
-                </h2>
-                <p className="font-sans text-[12px] sm:text-[13px] text-white/85 mt-1.5 line-clamp-2">
-                  {stylesSummaryText}
-                </p>
-              </div>
-            </button>
-
-            {/* 4. Novidades (Ordem cronológica mais recente -> mais antigo) */}
-            <button
-              type="button"
+          /* NOVO VISUAL APPLE MUSIC: Barra Novidades + Grade 2 colunas com colagem 2×2 colorida e apenas o título */
+          <section className="flex flex-col gap-3.5 sm:gap-4">
+            <CollageTile
+              wide
+              title="Novidades"
+              tintColor="#3730A3"
+              gradientCss="linear-gradient(135deg, rgba(49,46,129,0.84), rgba(99,102,241,0.45))"
+              images={pickUniqueImages(chronologicalDesc, 4)}
               onClick={() => setActivePanel('recent')}
-              className="group relative aspect-square sm:aspect-[5/4] rounded-3xl p-4 sm:p-6 text-left overflow-hidden bg-gradient-to-br from-[#4338CA] via-[#3730A3] to-[#1E1B4B] text-white shadow-[0_18px_40px_-14px_rgba(55,48,163,0.45)] hover:scale-[1.015] active:scale-[0.985] transition-transform cursor-pointer flex flex-col justify-between"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center">
-                  <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
-                </div>
-                <span className="font-condensed text-[11px] uppercase tracking-wider font-bold text-white/85 tabular-nums">
-                  {chronologicalDesc.length} total
-                </span>
-              </div>
-              <div>
-                <h2 className="font-display text-[22px] sm:text-[28px] leading-none uppercase tracking-wide">
-                  Novidades
-                </h2>
-                <p className="font-sans text-[12px] sm:text-[13px] text-white/85 mt-1.5 line-clamp-2">
-                  Lista em ordem do culto mais recente para o mais antigo
-                </p>
-              </div>
-            </button>
+            />
+
+            <div className="grid grid-cols-2 gap-3 sm:gap-4">
+              {exploreTiles.map((tile) => (
+                <CollageTile
+                  key={tile.panel}
+                  title={tile.title}
+                  tintColor={tile.tintColor}
+                  gradientCss={tile.gradientCss}
+                  images={tile.images}
+                  onClick={() => setActivePanel(tile.panel)}
+                />
+              ))}
+            </div>
           </section>
         ) : (
-          /* SUB-VIEWS DOS 4 QUADRADOS (Cabeçalho circular de voltar + título como referência) */
+          /* SUB-VIEWS DOS CARDS (Cabeçalho circular de voltar + título limpo) */
           <section className="flex flex-col gap-5">
             <div className="flex items-start gap-3.5">
               <button
@@ -996,21 +1334,108 @@ export default function SearchExplorerShell({
               <div className="min-w-0 flex-1">
                 <h1 className="font-display text-[26px] sm:text-[30px] leading-none uppercase tracking-wide text-on-surface dark:text-[#F5F1ED]">
                   {activePanel === 'calendar' && 'Calendário'}
-                  {activePanel === 'ministries' && 'Vozes do Altar'}
+                  {activePanel === 'agenda' && 'Agenda da Igreja'}
+                  {activePanel === 'ministries' && 'Ministros'}
+                  {activePanel === 'cultos' && 'Tipos de culto'}
                   {activePanel === 'styles' && 'Estilos'}
+                  {activePanel === 'harpa' && 'Harpa Cristã'}
+                  {activePanel === 'top' && 'Top mais vistos'}
+                  {activePanel === 'pray' && 'Para orar'}
+                  {activePanel === 'celebrate' && 'Para celebrar'}
+                  {activePanel === 'ceia' && 'Santa Ceia'}
+                  {activePanel === 'classic' && 'Clássicos'}
                   {activePanel === 'recent' && 'Novidades'}
                 </h1>
                 <p className="font-sans text-[13px] text-on-surface-variant dark:text-[#A69D95] mt-1">
                   {activePanel === 'calendar' &&
-                    'Escolha o dia exato do culto para ouvir os louvores daquela data'}
+                    'Agenda da igreja e datas dos cultos gravados'}
+                  {activePanel === 'agenda' &&
+                    'Próximos cultos e recados especiais da igreja'}
                   {activePanel === 'ministries' &&
                     'Escolha um ministro para ouvir suas ministrações'}
+                  {activePanel === 'cultos' &&
+                    'Navegue pelos cultos gravados na igreja'}
                   {activePanel === 'styles' && stylesSummaryText}
+                  {activePanel === 'harpa' &&
+                    'Hinos da Harpa Cristã organizados por número'}
+                  {activePanel === 'top' &&
+                    'Os 10 louvores mais ouvidos na última semana'}
+                  {activePanel === 'pray' &&
+                    'Ministrações calmas para momentos de oração'}
+                  {activePanel === 'celebrate' &&
+                    'Louvores animados, avivamento e celebração'}
+                  {activePanel === 'ceia' &&
+                    'Louvores de Santa Ceia e comunhão'}
+                  {activePanel === 'classic' &&
+                    'Clássicos inesquecíveis gravados ao vivo'}
                   {activePanel === 'recent' &&
                     'Ordem cronológica do culto mais recente para o mais antigo'}
                 </p>
               </div>
             </div>
+
+            {/* SUB-VIEW AGENDA DA IGREJA (somente recados futuros) */}
+            {(activePanel === 'agenda' ||
+              (activePanel === 'calendar' && upcomingRecados.length > 0)) && (
+              <div className="flex flex-col gap-3">
+                {activePanel === 'calendar' && (
+                  <h2 className="font-sans text-[16px] font-bold text-on-surface dark:text-[#F5F1ED]">
+                    Próximos cultos na igreja
+                  </h2>
+                )}
+                {upcomingRecados.length === 0 ? (
+                  <div className="rounded-3xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-10 text-center flex flex-col items-center gap-2.5">
+                    <Calendar className="w-7 h-7 text-secondary dark:text-[#E85D24]" />
+                    <p className="font-sans text-[14px] font-semibold text-on-surface dark:text-[#F5F1ED]">
+                      Nenhum culto ou recado pendente na agenda
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 sm:gap-4">
+                    {upcomingRecados.map((item) => {
+                      const palette = getRecadoPalette(item.palettePreset);
+                      return (
+                        <button
+                          key={`agenda-card-${item.id}`}
+                          type="button"
+                          onClick={() => setSelectedRecadoBanner(item)}
+                          className="group text-left rounded-2xl overflow-hidden bg-white dark:bg-[#191614] border border-outline/50 dark:border-[#2C2622] hover:border-secondary transition-all cursor-pointer active:scale-[0.97]"
+                        >
+                          <div
+                            className="relative aspect-[3/4] w-full overflow-hidden"
+                            style={{ backgroundColor: palette.secondary }}
+                          >
+                            {item.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.imageUrl}
+                                alt={item.title}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-white/75">
+                                <Calendar className="w-8 h-8" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="p-3">
+                            <p className="font-sans text-[13.5px] font-bold text-on-surface dark:text-[#F5F1ED] truncate">
+                              {item.prefixLabel ? `${item.prefixLabel} ` : ''}
+                              {item.title}
+                            </p>
+                            <p className="font-sans text-[11.5px] text-on-surface-variant dark:text-[#A69D95] truncate mt-0.5 tabular-nums">
+                              {formatRecadoShortWeekday(item, nowTs ?? undefined)}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* SUB-VIEW 1: CALENDÁRIO COLORIDO E VISUAL */}
             {activePanel === 'calendar' && (
@@ -1377,9 +1802,163 @@ export default function SearchExplorerShell({
                 </div>
               </div>
             )}
+            {/* SUB-VIEW TIPOS DE CULTO */}
+            {activePanel === 'cultos' && (
+              <div className="flex flex-col gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {cultoGroups.map((cg) => {
+                    const active = activeCultoGroup?.label === cg.label;
+                    return (
+                      <button
+                        key={cg.label}
+                        type="button"
+                        onClick={() => setSelectedCultoLabel(cg.label)}
+                        className={`p-4 rounded-2xl text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+                          active
+                            ? 'bg-gradient-to-br from-[#9F1239] to-[#E11D48] text-white shadow-md'
+                            : 'bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] text-on-surface dark:text-[#F5F1ED] hover:border-secondary'
+                        }`}
+                      >
+                        <span className="font-sans text-[14px] font-bold leading-tight">
+                          {cg.label}
+                        </span>
+                        <span
+                          className={`font-condensed text-[11px] uppercase tracking-wider font-bold tabular-nums ${
+                            active
+                              ? 'text-white/85'
+                              : 'text-secondary dark:text-[#E85D24]'
+                          }`}
+                        >
+                          {cg.sessions.length}{' '}
+                          {cg.sessions.length === 1 ? 'louvor' : 'louvores'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeCultoGroup && (
+                  <div className="rounded-3xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-4 sm:p-5 flex flex-col gap-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h3 className="font-display text-[22px] sm:text-[26px] uppercase text-on-surface dark:text-[#F5F1ED]">
+                        {activeCultoGroup.label}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          launchOrderedPlayback(activeCultoGroup.sessions)
+                        }
+                        className="h-10 px-4 rounded-full bg-secondary dark:bg-[#D94E18] text-white font-condensed text-[12px] uppercase tracking-wider font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        <span>Ouvir culto</span>
+                      </button>
+                    </div>
+                    <div className="divide-y divide-outline/40 dark:divide-[#2C2622]">
+                      {activeCultoGroup.sessions.map((s) => (
+                        <SearchSongLink
+                          key={s.slug}
+                          session={s}
+                          onPlay={(target) =>
+                            launchOrderedPlayback(
+                              activeCultoGroup.sessions,
+                              target.slug
+                            )
+                          }
+                          onLongPressTrigger={openWorshipContextMenu}
+                          subtitle={`${s.ministry.name} · ${getRelativeLabel(s)}`}
+                          rightSlot={
+                            <Play className="w-4 h-4 text-secondary dark:text-[#E85D24] fill-current shrink-0" />
+                          }
+                          className="group py-3 flex items-center gap-3 select-none"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SUB-VIEWS TEMÁTICAS (Harpa, Top mais vistos, Para orar, Para celebrar, Santa Ceia, Clássicos) */}
+            {(activePanel === 'harpa' ||
+              activePanel === 'top' ||
+              activePanel === 'pray' ||
+              activePanel === 'celebrate' ||
+              activePanel === 'ceia' ||
+              activePanel === 'classic') && (() => {
+              const listMap: Record<string, WorshipSession[]> = {
+                harpa: harpaSessions,
+                top: topWeeklySessions,
+                pray: praySessions,
+                celebrate: celebrateSessions,
+                ceia: ceiaSessions,
+                classic: classicSessions,
+              };
+              const list = listMap[activePanel] || [];
+              return (
+                <div className="rounded-3xl bg-white dark:bg-[#191614] border border-outline/60 dark:border-[#2C2622] p-4 sm:p-6 shadow-sm flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-outline/40 dark:border-[#2C2622]">
+                    <span className="font-condensed text-[12px] uppercase tracking-wider font-bold text-secondary dark:text-[#E85D24] tabular-nums">
+                      {list.length} {list.length === 1 ? 'louvor' : 'louvores'}
+                    </span>
+                    {list.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => launchOrderedPlayback(list)}
+                        className="h-9 px-4 rounded-full bg-secondary dark:bg-[#D94E18] text-white font-sans text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        <span>Ouvir nesta ordem</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {list.length === 0 ? (
+                    <p className="py-10 text-center font-sans text-[14px] text-on-surface-variant dark:text-[#A69D95]">
+                      Nenhum louvor encontrado nesta categoria ainda.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-outline/40 dark:divide-[#2C2622]">
+                      {list.map((s, idx) => (
+                        <SearchSongLink
+                          key={`${activePanel}-${s.slug}`}
+                          session={s}
+                          rankIndex={activePanel === 'top' ? idx : undefined}
+                          onPlay={(target) =>
+                            launchOrderedPlayback(list, target.slug)
+                          }
+                          onLongPressTrigger={openWorshipContextMenu}
+                          subtitle={`${s.ministry.name} · ${
+                            s.styleCategory.name
+                          } · ${getRelativeLabel(s)}`}
+                          rightSlot={
+                            <span className="font-sans text-[12.5px] text-on-surface-variant dark:text-[#A69D95] tabular-nums shrink-0">
+                              {formatTime(resolveSessionDurationSec(s))}
+                            </span>
+                          }
+                          className="group py-3 flex items-center gap-3 select-none"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
         )}
       </main>
+
+      <AnimatePresence>
+        {selectedRecadoBanner && (
+          <ChurchNoticeBanner
+            recado={selectedRecadoBanner}
+            allRecados={recados}
+            unlimited
+            onDismiss={() => setSelectedRecadoBanner(null)}
+            onPlayTargetPlaylist={handlePlayNoticePlaylist}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

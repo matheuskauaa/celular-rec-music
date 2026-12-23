@@ -5,29 +5,53 @@ import { WorshipSession } from './worship-data';
 import {
   ContinueListeningEntry,
   LocalFavoriteEntry,
+  applyAccountSettingsLocally,
+  clearWhatsappAccountSession,
   detectDeviceTypeLabel,
   getOrCreateDeviceId,
+  isWhatsappAccountLoggedIn,
+  markOnboardingV2Done,
   normalizeListeningPosition,
+  readCurrentLocalSettings,
   readLocalContinueListening,
   readLocalDeviceName,
   readLocalFavorites,
   readLocalListenStats,
+  readLocalUserPhone,
   replaceLocalContinueListening,
   replaceLocalFavorites,
+  replaceLocalListenStats,
   saveLocalDeviceName,
+  saveLocalUserPhone,
+  setActiveDeviceId,
   subscribeListeningChanges,
   toggleLocalFavorite,
 } from './listening-store';
+import {
+  AccountSettingsPayload,
+  formatPhoneDisplay,
+} from './whatsapp-account-utils';
 
 export interface CloudUserProfile {
   device_id: string;
   device_name: string;
   device_type: string;
+  phone_number?: string;
   ip_address: string;
   total_listen_seconds: number;
   total_plays: number;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface WhatsappLoginResult {
+  ok: boolean;
+  isExisting?: boolean;
+  accountId?: string;
+  phoneNumber?: string;
+  formattedPhone?: string;
+  displayName?: string;
+  error?: string;
 }
 
 export interface CloudFavoriteRow {
@@ -177,6 +201,154 @@ export async function syncCloudListeningProgress(params: {
   }
 }
 
+export async function loginWithWhatsappAccount(
+  rawPhone: string
+): Promise<WhatsappLoginResult> {
+  const previousDeviceId = getOrCreateDeviceId();
+  const currentLocalName = readLocalDeviceName();
+  const hasRealLocalName =
+    Boolean(currentLocalName) &&
+    currentLocalName !== detectDeviceTypeLabel() &&
+    currentLocalName !== 'Meu Dispositivo';
+
+  try {
+    const res = await fetch('/api/account/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'login',
+        phone: rawPhone,
+        previousDeviceId,
+        displayName: hasRealLocalName ? currentLocalName : undefined,
+        deviceType: detectDeviceTypeLabel(),
+        settings: readCurrentLocalSettings(),
+      }),
+    });
+
+    const data = (await res.json()) as {
+      ok?: boolean;
+      error?: string;
+      isExisting?: boolean;
+      accountId?: string;
+      phoneNumber?: string;
+      formattedPhone?: string;
+      profile?: CloudUserProfile;
+      settings?: AccountSettingsPayload;
+      favorites?: CloudFavoriteRow[];
+      progress?: CloudListeningRow[];
+    };
+
+    if (!res.ok || !data.ok || !data.accountId || !data.phoneNumber) {
+      return {
+        ok: false,
+        error: data.error || 'Não foi possível validar esse número de WhatsApp.',
+      };
+    }
+
+    // Switch active account identity to this WhatsApp account
+    setActiveDeviceId(data.accountId);
+    saveLocalUserPhone(data.phoneNumber);
+
+    if (data.profile?.device_name) {
+      saveLocalDeviceName(data.profile.device_name);
+    }
+
+    if (data.isExisting) {
+      // Load saved settings, favorites, progress, and stats from the account
+      const nextFavs: LocalFavoriteEntry[] = Array.isArray(data.favorites)
+        ? data.favorites.map((f) => ({
+            slug: f.slug,
+            title: f.title,
+            singer: f.singer,
+            image_url: f.image_url,
+            created_at: f.created_at,
+          }))
+        : [];
+      replaceLocalFavorites(nextFavs);
+
+      const nextProg: ContinueListeningEntry[] = Array.isArray(data.progress)
+        ? data.progress.map((row) => {
+            const norm = normalizeListeningPosition(
+              Number(row.position_sec || 0),
+              Math.max(1, Number(row.duration_sec || 1))
+            );
+            return {
+              slug: row.slug,
+              title: row.title || row.slug,
+              singer: row.singer || 'Ministério',
+              imageUrl: row.image_url || undefined,
+              positionSec: norm.positionSec,
+              durationSec: norm.durationSec,
+              playCount: Math.max(1, Number(row.play_count || 1)),
+              listenSeconds: Math.max(0, Number(row.listen_seconds || 0)),
+              updatedAt: row.updated_at || new Date().toISOString(),
+            };
+          })
+        : [];
+      replaceLocalContinueListening(nextProg);
+
+      replaceLocalListenStats({
+        totalListenSeconds: Number(data.profile?.total_listen_seconds || 0),
+        totalPlays: Number(data.profile?.total_plays || 0),
+      });
+
+      if (data.settings) {
+        applyAccountSettingsLocally(data.settings);
+      }
+      markOnboardingV2Done();
+    } else if (data.settings) {
+      applyAccountSettingsLocally(data.settings);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(CLOUD_ACCOUNT_CHANGE_EVENT));
+    }
+
+    return {
+      ok: true,
+      isExisting: Boolean(data.isExisting),
+      accountId: data.accountId,
+      phoneNumber: data.phoneNumber,
+      formattedPhone: data.formattedPhone || formatPhoneDisplay(data.phoneNumber),
+      displayName: data.profile?.device_name,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sem conexão com o servidor. Tente novamente.',
+    };
+  }
+}
+
+export async function syncAccountSettings(
+  settings: AccountSettingsPayload
+): Promise<void> {
+  const deviceId = getOrCreateDeviceId();
+  if (!deviceId.startsWith('wa-')) return;
+  try {
+    await fetch('/api/account/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save_settings',
+        accountId: deviceId,
+        phone: readLocalUserPhone(),
+        settings,
+      }),
+      keepalive: true,
+    });
+  } catch {
+    // Saved locally even if offline
+  }
+}
+
+export function logoutWhatsappAccount(): void {
+  clearWhatsappAccountSession();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(CLOUD_ACCOUNT_CHANGE_EVENT));
+  }
+}
+
 export function useSupabaseAccount(options?: { deferSyncMs?: number }) {
   const deferSyncMs = options?.deferSyncMs ?? 0;
 
@@ -222,6 +394,18 @@ export function useSupabaseAccount(options?: { deferSyncMs?: number }) {
     () => 'Meu Dispositivo'
   );
 
+  const isWhatsappLoggedIn = useSyncExternalStore(
+    subscribeListeningChanges,
+    () => isWhatsappAccountLoggedIn(),
+    () => false
+  );
+
+  const userPhone = useSyncExternalStore(
+    subscribeListeningChanges,
+    () => readLocalUserPhone(),
+    () => ''
+  );
+
   const localFavorites: LocalFavoriteEntry[] = (() => {
     try {
       return JSON.parse(localFavoritesRaw) as LocalFavoriteEntry[];
@@ -262,6 +446,7 @@ export function useSupabaseAccount(options?: { deferSyncMs?: number }) {
         configured?: boolean;
         ipAddress?: string;
         profile?: CloudUserProfile | null;
+        settings?: AccountSettingsPayload | null;
         favorites?: CloudFavoriteRow[];
         progress?: CloudListeningRow[];
       };
@@ -277,6 +462,10 @@ export function useSupabaseAccount(options?: { deferSyncMs?: number }) {
         ) {
           saveLocalDeviceName(data.profile.device_name);
         }
+      }
+
+      if (id.startsWith('wa-') && data.settings) {
+        applyAccountSettingsLocally(data.settings);
       }
 
       if (Array.isArray(data.favorites) && data.favorites.length > 0) {
@@ -406,6 +595,8 @@ export function useSupabaseAccount(options?: { deferSyncMs?: number }) {
     loading: false,
     deviceId,
     deviceName,
+    userPhone,
+    isWhatsappLoggedIn,
     ipAddress: cloudProfile?.ip_address || detectedIp,
     profile: effectiveProfile,
     favorites: effectiveFavorites,
