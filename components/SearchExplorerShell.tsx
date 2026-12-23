@@ -177,6 +177,64 @@ function pickUniqueImages(sessions: WorshipSession[], limit = 4): string[] {
   return out;
 }
 
+function deterministicRotate<T>(items: T[], seed: number): T[] {
+  if (items.length <= 1) return items;
+  const offset = Math.abs(seed) % items.length;
+  return [...items.slice(offset), ...items.slice(0, offset)];
+}
+
+function allocateUniqueTileImages(
+  specs: { key: string; preferred: string[]; max: number }[],
+  globalPool: string[]
+): Record<string, string[]> {
+  const uniqueGlobal: string[] = [];
+  const globalSeen = new Set<string>();
+  for (const url of globalPool) {
+    const clean = (url || '').trim();
+    if (!clean || globalSeen.has(clean)) continue;
+    globalSeen.add(clean);
+    uniqueGlobal.push(clean);
+  }
+
+  const used = new Set<string>();
+  const result: Record<string, string[]> = {};
+  for (const s of specs) {
+    result[s.key] = [];
+  }
+
+  const maxSlots = specs.reduce((acc, s) => Math.max(acc, s.max), 0);
+
+  // Pass 1: Fill round-robin using each tile's own unique images first (never repeating globally)
+  for (let round = 0; round < maxSlots; round++) {
+    for (const s of specs) {
+      if (result[s.key].length >= s.max) continue;
+      for (const candidate of s.preferred) {
+        const clean = (candidate || '').trim();
+        if (!clean || used.has(clean)) continue;
+        used.add(clean);
+        result[s.key].push(clean);
+        break;
+      }
+    }
+  }
+
+  // Pass 2: Fill any remaining slots with varied unused images from the global pool (still zero repeats!)
+  for (let round = 0; round < maxSlots; round++) {
+    specs.forEach((s, idx) => {
+      if (result[s.key].length >= s.max) return;
+      const rotated = deterministicRotate(uniqueGlobal, (idx + 1) * 7 + round * 3);
+      for (const candidate of rotated) {
+        if (used.has(candidate)) continue;
+        used.add(candidate);
+        result[s.key].push(candidate);
+        break;
+      }
+    });
+  }
+
+  return result;
+}
+
 function CollageTile({
   title,
   tintColor,
@@ -192,12 +250,23 @@ function CollageTile({
   onClick: () => void;
   wide?: boolean;
 }) {
-  const collageImgs =
-    images.length >= 4
-      ? images.slice(0, 4)
-      : images.length > 0
-      ? [0, 1, 2, 3].map((i) => images[i % images.length])
-      : [];
+  const maxAllowed = wide ? 2 : 4;
+  const collageImgs: string[] = [];
+  const localSeen = new Set<string>();
+  for (const raw of images) {
+    const clean = (raw || '').trim();
+    if (!clean || localSeen.has(clean)) continue;
+    localSeen.add(clean);
+    collageImgs.push(clean);
+    if (collageImgs.length >= maxAllowed) break;
+  }
+
+  const gridLayoutClass =
+    collageImgs.length === 1
+      ? 'grid-cols-1 grid-rows-1'
+      : collageImgs.length === 2
+      ? 'grid-cols-2 grid-rows-1'
+      : 'grid-cols-2 grid-rows-2';
 
   return (
     <button
@@ -210,11 +279,18 @@ function CollageTile({
           : 'w-full aspect-[16/10] sm:aspect-[16/9.5] rounded-[20px]'
       } overflow-hidden text-left shadow-[0_12px_28px_-14px_rgba(0,0,0,0.4)] hover:scale-[1.015] active:scale-[0.985] transition-transform duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80`}
     >
-      {/* Subtle 2x2 photo collage tinted in the card color */}
+      {/* Subtle tinted photo collage with strictly unique images (no duplicates) */}
       {collageImgs.length > 0 && (
-        <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-[1.5px] opacity-55 mix-blend-luminosity scale-[1.01] group-hover:scale-[1.06] transition-transform duration-500 pointer-events-none">
+        <div
+          className={`absolute inset-0 grid ${gridLayoutClass} gap-[1.5px] opacity-55 mix-blend-luminosity scale-[1.01] group-hover:scale-[1.06] transition-transform duration-500 pointer-events-none`}
+        >
           {collageImgs.map((src, idx) => (
-            <div key={`${title}-img-${idx}`} className="w-full h-full overflow-hidden">
+            <div
+              key={`${title}-img-${idx}`}
+              className={`w-full h-full overflow-hidden ${
+                collageImgs.length === 3 && idx === 2 ? 'col-span-2' : ''
+              }`}
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={src}
@@ -897,18 +973,26 @@ export default function SearchExplorerShell({
     );
   }, [selectedCultoLabel, cultoGroups]);
 
-  // Harpa Cristã hymns sorted by number
+  // Harpa Cristã: all sessions where any track lists "Harpa Cristã" as one of the composers
   const harpaSessions = useMemo(() => {
     return chronologicalDesc
       .filter((s) => {
-        const bucket = classifyWorshipStyle(s.styleCategory?.name);
-        if (bucket === 'harpa') return true;
-        const norm = normalizeSearchText(
+        const hasHarpaComposer = s.tracks.some((t) => {
+          const normArtist = normalizeSearchText(t.artist || '');
+          return normArtist.includes('harpa crista') || normArtist.includes('harpa');
+        });
+        if (hasHarpaComposer) return true;
+        if (classifyWorshipStyle(s.styleCategory?.name) === 'harpa') return true;
+        const normTitleStyle = normalizeSearchText(
           `${s.styleCategory?.name || ''} ${s.titleParts.join(' ')}`
         );
-        return norm.includes('harpa');
+        return normTitleStyle.includes('harpa crista');
       })
-      .sort((a, b) => extractHarpaNumber(a) - extractHarpaNumber(b));
+      .sort((a, b) => {
+        const numDiff = extractHarpaNumber(a) - extractHarpaNumber(b);
+        if (numDiff !== 0) return numDiff;
+        return getSessionSortTs(b) - getSessionSortTs(a);
+      });
   }, [chronologicalDesc]);
 
   // Top 10 mais vistos da semana
@@ -1012,106 +1096,158 @@ export default function SearchExplorerShell({
     [chronologicalDesc, launchOrderedPlayback]
   );
 
-  // Dynamic 2x2 photo collage tiles matching the Apple-Music-style vibrant palette
-  const exploreTiles = useMemo(() => {
-    const agendaImgs = [
-      ...upcomingRecados.map((r) => r.imageUrl).filter(Boolean),
-      ...pickUniqueImages(chronologicalDesc, 4),
-    ].slice(0, 4);
+  // Globally unique collage images across Novidades (2 side-by-side) and all 10 cards (no repeats anywhere!)
+  const { novidadesImages, exploreTiles } = useMemo(() => {
+    const globalPool = [
+      ...chronologicalDesc.map((s) => s.ministry?.imageUrl || ''),
+      ...upcomingRecados.map((r) => r.imageUrl || ''),
+      ...ministriesList.map((m) => m.imageUrl || ''),
+    ];
 
-    return [
+    const specs = [
       {
-        panel: 'ministries' as ExplorerPanel,
-        title: 'Ministros',
-        tintColor: '#1E293B',
-        gradientCss: 'linear-gradient(135deg, rgba(15,23,42,0.78), rgba(51,65,85,0.52))',
-        images: ministriesList.map((m) => m.imageUrl).filter(Boolean).slice(0, 4),
+        key: 'recent',
+        max: 2,
+        preferred: pickUniqueImages(chronologicalDesc, 8),
       },
       {
-        panel: 'calendar' as ExplorerPanel,
-        title: 'Calendário',
-        tintColor: '#D94E18',
-        gradientCss: 'linear-gradient(135deg, rgba(194,65,12,0.82), rgba(234,88,12,0.48))',
-        images: agendaImgs,
+        key: 'ministries',
+        max: 4,
+        preferred: ministriesList.map((m) => m.imageUrl).filter(Boolean),
       },
       {
-        panel: 'cultos' as ExplorerPanel,
-        title: 'Tipos de culto',
-        tintColor: '#9F1239',
-        gradientCss: 'linear-gradient(135deg, rgba(136,19,55,0.82), rgba(225,29,72,0.45))',
-        images: pickUniqueImages(
-          cultoGroups.flatMap((g) => g.sessions.slice(0, 1)),
-          4
+        key: 'calendar',
+        max: 4,
+        preferred: [
+          ...upcomingRecados.map((r) => r.imageUrl).filter(Boolean),
+          ...pickUniqueImages(chronologicalDesc, 12),
+        ],
+      },
+      {
+        key: 'cultos',
+        max: 4,
+        preferred: pickUniqueImages(
+          cultoGroups.flatMap((g) => g.sessions.slice(0, 2)),
+          12
         ),
       },
       {
-        panel: 'styles' as ExplorerPanel,
-        title: 'Estilos',
-        tintColor: '#047857',
-        gradientCss: 'linear-gradient(135deg, rgba(6,95,70,0.84), rgba(16,185,129,0.44))',
-        images: pickUniqueImages(
-          stylesList.flatMap((g) => g.sessions.slice(0, 1)),
-          4
+        key: 'styles',
+        max: 4,
+        preferred: pickUniqueImages(
+          stylesList.flatMap((g) => g.sessions.slice(0, 2)),
+          12
         ),
       },
       {
-        panel: 'harpa' as ExplorerPanel,
-        title: 'Harpa Cristã',
-        tintColor: '#1D4ED8',
-        gradientCss: 'linear-gradient(135deg, rgba(30,58,138,0.84), rgba(59,130,246,0.46))',
-        images: pickUniqueImages(
-          harpaSessions.length > 0 ? harpaSessions : chronologicalDesc,
-          4
-        ),
+        key: 'harpa',
+        max: 4,
+        preferred: pickUniqueImages(harpaSessions, 12),
       },
       {
-        panel: 'top' as ExplorerPanel,
-        title: 'Top mais vistos',
-        tintColor: '#B45309',
-        gradientCss: 'linear-gradient(135deg, rgba(146,64,14,0.84), rgba(245,158,11,0.48))',
-        images: pickUniqueImages(topWeeklySessions, 4),
+        key: 'top',
+        max: 4,
+        preferred: pickUniqueImages(topWeeklySessions, 12),
       },
       {
-        panel: 'pray' as ExplorerPanel,
-        title: 'Para orar',
-        tintColor: '#5B21B6',
-        gradientCss: 'linear-gradient(135deg, rgba(76,29,149,0.84), rgba(139,92,246,0.46))',
-        images: pickUniqueImages(
-          praySessions.length > 0 ? praySessions : chronologicalDesc,
-          4
-        ),
+        key: 'pray',
+        max: 4,
+        preferred: pickUniqueImages(praySessions, 12),
       },
       {
-        panel: 'celebrate' as ExplorerPanel,
-        title: 'Para celebrar',
-        tintColor: '#BE185D',
-        gradientCss: 'linear-gradient(135deg, rgba(157,23,77,0.84), rgba(236,72,153,0.45))',
-        images: pickUniqueImages(
-          celebrateSessions.length > 0 ? celebrateSessions : chronologicalDesc,
-          4
-        ),
+        key: 'celebrate',
+        max: 4,
+        preferred: pickUniqueImages(celebrateSessions, 12),
       },
       {
-        panel: 'ceia' as ExplorerPanel,
-        title: 'Santa Ceia',
-        tintColor: '#7F1D1D',
-        gradientCss: 'linear-gradient(135deg, rgba(69,10,10,0.86), rgba(185,28,28,0.48))',
-        images: pickUniqueImages(
-          ceiaSessions.length > 0 ? ceiaSessions : chronologicalDesc,
-          4
-        ),
+        key: 'ceia',
+        max: 4,
+        preferred: pickUniqueImages(ceiaSessions, 12),
       },
       {
-        panel: 'classic' as ExplorerPanel,
-        title: 'Clássicos',
-        tintColor: '#7C2D12',
-        gradientCss: 'linear-gradient(135deg, rgba(67,20,7,0.86), rgba(217,119,6,0.46))',
-        images: pickUniqueImages(
-          classicSessions.length > 0 ? classicSessions : chronologicalDesc,
-          4
-        ),
+        key: 'classic',
+        max: 4,
+        preferred: pickUniqueImages(classicSessions, 12),
       },
     ];
+
+    const allocated = allocateUniqueTileImages(specs, globalPool);
+
+    return {
+      novidadesImages: allocated.recent || [],
+      exploreTiles: [
+        {
+          panel: 'ministries' as ExplorerPanel,
+          title: 'Ministros',
+          tintColor: '#1E293B',
+          gradientCss: 'linear-gradient(135deg, rgba(15,23,42,0.78), rgba(51,65,85,0.52))',
+          images: allocated.ministries || [],
+        },
+        {
+          panel: 'calendar' as ExplorerPanel,
+          title: 'Calendário',
+          tintColor: '#D94E18',
+          gradientCss: 'linear-gradient(135deg, rgba(194,65,12,0.82), rgba(234,88,12,0.48))',
+          images: allocated.calendar || [],
+        },
+        {
+          panel: 'cultos' as ExplorerPanel,
+          title: 'Tipos de culto',
+          tintColor: '#9F1239',
+          gradientCss: 'linear-gradient(135deg, rgba(136,19,55,0.82), rgba(225,29,72,0.45))',
+          images: allocated.cultos || [],
+        },
+        {
+          panel: 'styles' as ExplorerPanel,
+          title: 'Estilos',
+          tintColor: '#047857',
+          gradientCss: 'linear-gradient(135deg, rgba(6,95,70,0.84), rgba(16,185,129,0.44))',
+          images: allocated.styles || [],
+        },
+        {
+          panel: 'harpa' as ExplorerPanel,
+          title: 'Harpa Cristã',
+          tintColor: '#1D4ED8',
+          gradientCss: 'linear-gradient(135deg, rgba(30,58,138,0.84), rgba(59,130,246,0.46))',
+          images: allocated.harpa || [],
+        },
+        {
+          panel: 'top' as ExplorerPanel,
+          title: 'Top mais vistos',
+          tintColor: '#B45309',
+          gradientCss: 'linear-gradient(135deg, rgba(146,64,14,0.84), rgba(245,158,11,0.48))',
+          images: allocated.top || [],
+        },
+        {
+          panel: 'pray' as ExplorerPanel,
+          title: 'Para orar',
+          tintColor: '#5B21B6',
+          gradientCss: 'linear-gradient(135deg, rgba(76,29,149,0.84), rgba(139,92,246,0.46))',
+          images: allocated.pray || [],
+        },
+        {
+          panel: 'celebrate' as ExplorerPanel,
+          title: 'Para celebrar',
+          tintColor: '#BE185D',
+          gradientCss: 'linear-gradient(135deg, rgba(157,23,77,0.84), rgba(236,72,153,0.45))',
+          images: allocated.celebrate || [],
+        },
+        {
+          panel: 'ceia' as ExplorerPanel,
+          title: 'Santa Ceia',
+          tintColor: '#7F1D1D',
+          gradientCss: 'linear-gradient(135deg, rgba(69,10,10,0.86), rgba(185,28,28,0.48))',
+          images: allocated.ceia || [],
+        },
+        {
+          panel: 'classic' as ExplorerPanel,
+          title: 'Clássicos',
+          tintColor: '#7C2D12',
+          gradientCss: 'linear-gradient(135deg, rgba(67,20,7,0.86), rgba(217,119,6,0.46))',
+          images: allocated.classic || [],
+        },
+      ],
+    };
   }, [
     upcomingRecados,
     chronologicalDesc,
@@ -1301,7 +1437,7 @@ export default function SearchExplorerShell({
               title="Novidades"
               tintColor="#3730A3"
               gradientCss="linear-gradient(135deg, rgba(49,46,129,0.84), rgba(99,102,241,0.45))"
-              images={pickUniqueImages(chronologicalDesc, 4)}
+              images={novidadesImages}
               onClick={() => setActivePanel('recent')}
             />
 

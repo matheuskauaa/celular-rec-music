@@ -1,71 +1,21 @@
 import type { Metadata, Viewport } from 'next';
-import {
-  Anton,
-  Barlow_Condensed,
-  DM_Sans,
-  Playfair_Display,
-  Oswald,
-  Space_Grotesk,
-  Caveat,
-} from 'next/font/google';
 import { GlobalPlayerProvider } from '@/components/GlobalPlayerProvider';
 import WorshipRouteSplash from '@/components/WorshipRouteSplash';
 import './globals.css';
 
-const anton = Anton({
-  weight: '400',
-  subsets: ['latin'],
-  variable: '--font-anton',
-  display: 'swap',
-});
-
-const barlowCondensed = Barlow_Condensed({
-  weight: ['500', '600', '700'],
-  subsets: ['latin'],
-  variable: '--font-barlow-condensed',
-  display: 'swap',
-});
-
-const dmSans = DM_Sans({
-  weight: ['400', '500', '600', '700', '800'],
-  subsets: ['latin'],
-  variable: '--font-dm-sans',
-  display: 'swap',
-});
-
-const playfairDisplay = Playfair_Display({
-  weight: ['600', '700', '800'],
-  style: ['normal', 'italic'],
-  subsets: ['latin'],
-  variable: '--font-playfair',
-  display: 'swap',
-});
-
-const oswald = Oswald({
-  weight: ['600', '700'],
-  subsets: ['latin'],
-  variable: '--font-oswald',
-  display: 'swap',
-});
-
-const spaceGrotesk = Space_Grotesk({
-  weight: ['600', '700'],
-  subsets: ['latin'],
-  variable: '--font-space-grotesk',
-  display: 'swap',
-});
-
-const caveat = Caveat({
-  weight: ['600', '700'],
-  subsets: ['latin'],
-  variable: '--font-caveat',
-  display: 'swap',
-});
+const CHURCH_LOGO_FAVICON = 'https://i.ibb.co/bg5B2TgZ/logo.png';
+const GOOGLE_FONTS_URL =
+  'https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@500;600;700&family=Caveat:wght@600;700&family=DM+Sans:wght@400;500;600;700;800&family=Oswald:wght@600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600;1,700;1,800&family=Space+Grotesk:wght@600;700&display=swap';
 
 export const metadata: Metadata = {
   title: 'REC Music - Sessão de Louvor',
   description:
     'Player mobile de adoração ao vivo com setlist sincronizado, letras expansíveis e onda sonora interativa.',
+  icons: {
+    icon: [{ url: CHURCH_LOGO_FAVICON, type: 'image/png' }],
+    shortcut: [CHURCH_LOGO_FAVICON],
+    apple: [{ url: CHURCH_LOGO_FAVICON, type: 'image/png' }],
+  },
   openGraph: {
     title: 'REC Music - Sessão de Louvor',
     description:
@@ -90,10 +40,18 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html
-      lang="pt-BR"
-      className={`${anton.variable} ${barlowCondensed.variable} ${dmSans.variable} ${playfairDisplay.variable} ${oswald.variable} ${spaceGrotesk.variable} ${caveat.variable}`}
-    >
+    <html lang="pt-BR">
+      <head>
+        <link rel="icon" href={CHURCH_LOGO_FAVICON} type="image/png" />
+        <link rel="apple-touch-icon" href={CHURCH_LOGO_FAVICON} />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link
+          rel="preconnect"
+          href="https://fonts.gstatic.com"
+          crossOrigin="anonymous"
+        />
+        <link rel="stylesheet" href={GOOGLE_FONTS_URL} />
+      </head>
       <body
         className="bg-surface text-on-surface font-sans antialiased selection:bg-secondary/15 selection:text-secondary"
         suppressHydrationWarning

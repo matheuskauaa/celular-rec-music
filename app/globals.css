@@ -2,6 +2,16 @@
 @import "tw-animate-css";
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --font-anton: 'Anton', sans-serif;
+  --font-barlow-condensed: 'Barlow Condensed', sans-serif;
+  --font-dm-sans: 'DM Sans', sans-serif;
+  --font-playfair: 'Playfair Display', Georgia, serif;
+  --font-oswald: 'Oswald', sans-serif;
+  --font-space-grotesk: 'Space Grotesk', sans-serif;
+  --font-caveat: 'Caveat', cursive;
+}
+
 @theme inline {
   --font-display: var(--font-anton), sans-serif;
   --font-condensed: var(--font-barlow-condensed), sans-serif;
