@@ -151,6 +151,8 @@ export const DEFAULT_RECADO_CROP: RecadoImageCrop = {
   posY: 50,
 };
 
+export const DEFAULT_CALENDAR_WEEKDAY_SIZE = 100; // % scale (60 - 160)
+
 export interface ChurchRecado {
   id: string;
   prefixLabel: string;
@@ -166,6 +168,7 @@ export interface ChurchRecado {
   customBgColor?: string; // Optional hex #rrggbb for bottom banner background fade
   bannerCrop?: RecadoImageCrop;
   calendarCrop?: RecadoImageCrop;
+  calendarWeekdaySize?: number; // % scale (60 - 160) for giant glass weekday text
   titleFontSizePx: number;
   subtitleSizePx: number;
   titleTracking: RecadoTitleTracking;
@@ -350,14 +353,28 @@ export function normalizeHexColor(input?: unknown): string | undefined {
   return undefined;
 }
 
-export function getRecadoWeekdayLowercase(
+export function normalizeCalendarWeekdaySize(input?: unknown): number {
+  const num = Number(input);
+  if (!Number.isFinite(num)) return DEFAULT_CALENDAR_WEEKDAY_SIZE;
+  return Math.max(60, Math.min(160, Math.round(num)));
+}
+
+export function getRecadoWeekdayLabel(
   recado: Pick<ChurchRecado, 'dateIso' | 'timeStr'>
 ): string {
   const eventTs = parseRecadoTimestamp(recado);
-  if (!Number.isFinite(eventTs)) return 'culto';
+  if (!Number.isFinite(eventTs)) return 'Culto';
   const raw = new Date(eventTs).toLocaleDateString('pt-BR', { weekday: 'long' });
-  // Strip "-feira" so it looks crisp and big like "segunda", "terça", "domingo"
-  return raw.replace(/-feira$/i, '').toLowerCase();
+  // Strip "-feira" and capitalize only the first letter (e.g. "Quarta", "Domingo")
+  const cleaned = raw.replace(/-feira$/i, '').trim().toLowerCase();
+  if (!cleaned) return 'Culto';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+export function getRecadoWeekdayLowercase(
+  recado: Pick<ChurchRecado, 'dateIso' | 'timeStr'>
+): string {
+  return getRecadoWeekdayLabel(recado);
 }
 
 export function formatRecadoGlassLabel(
@@ -465,6 +482,7 @@ export function normalizeRecadoItem(input: unknown, fallbackIndex = 0): ChurchRe
     customBgColor: normalizeHexColor(obj.customBgColor),
     bannerCrop: obj.bannerCrop ? normalizeRecadoCrop(obj.bannerCrop) : undefined,
     calendarCrop: obj.calendarCrop ? normalizeRecadoCrop(obj.calendarCrop) : undefined,
+    calendarWeekdaySize: normalizeCalendarWeekdaySize(obj.calendarWeekdaySize),
     titleFontSizePx,
     subtitleSizePx,
     titleTracking: tracking,

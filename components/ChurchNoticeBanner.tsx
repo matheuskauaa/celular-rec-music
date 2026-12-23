@@ -11,9 +11,10 @@ import {
   getRecadoCropImgStyle,
   getRecadoDayBannerText,
   getRecadoPalette,
-  getRecadoWeekdayLowercase,
+  getRecadoWeekdayLabel,
   getTrackingClass,
   getUpcomingRecados,
+  normalizeCalendarWeekdaySize,
   parseRecadoTimestamp,
 } from '@/lib/recados-types';
 import { CHURCH_LOGO_URL } from './WorshipUIHelpers';
@@ -182,30 +183,32 @@ export function ChurchBannerVisual({
       />
 
       {/* Top row: centered bold white text + X appearing only after 2s (or right away in unlimited mode) */}
-      <div className="relative z-20 pt-safe px-5 pt-6 flex items-center justify-center min-h-[60px]">
-        <span className="font-sans text-[17px] sm:text-[19px] font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)] text-center">
-          {topLabel}
-        </span>
+      <div className="relative z-20 pt-safe">
+        <div className="relative px-5 pt-6 pb-1 flex items-center justify-center min-h-[60px]">
+          <span className="font-sans text-[17px] sm:text-[19px] font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)] text-center">
+            {topLabel}
+          </span>
 
-        {showControls && (
-          <AnimatePresence>
-            {canClose && onClose && (
-              <motion.button
-                key="recado-close-x"
-                type="button"
-                initial={{ opacity: 0, scale: 0.72 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.72 }}
-                transition={{ duration: 0.35, ease: 'easeOut' }}
-                onClick={onClose}
-                aria-label="Fechar recado"
-                className="absolute right-4 top-6 mt-[env(safe-area-inset-top,0px)] w-10 h-10 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-xl border border-white/30 text-white flex items-center justify-center shadow-lg transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" strokeWidth={2.2} />
-              </motion.button>
-            )}
-          </AnimatePresence>
-        )}
+          {showControls && (
+            <AnimatePresence>
+              {canClose && onClose && (
+                <motion.button
+                  key="recado-close-x"
+                  type="button"
+                  initial={{ opacity: 0, scale: 0.72 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.72 }}
+                  transition={{ duration: 0.35, ease: 'easeOut' }}
+                  onClick={onClose}
+                  aria-label="Fechar recado"
+                  className="absolute right-4 top-1/2 -translate-y-1/2 mt-2 w-10 h-10 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-xl border border-white/30 text-white flex items-center justify-center shadow-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" strokeWidth={2.2} />
+                </motion.button>
+              )}
+            </AnimatePresence>
+          )}
+        </div>
       </div>
 
       {/* Bottom copy + 3 glass buttons + optional "Ir para a música" pill */}
@@ -365,6 +368,87 @@ export function ChurchBannerVisual({
   );
 }
 
+export function GlassWeekdayText({
+  text,
+  sizePct = 100,
+}: {
+  text: string;
+  sizePct?: number;
+}) {
+  const safeScale = normalizeCalendarWeekdaySize(sizePct) / 100;
+  // Auto-fit base size to container width so 5-7 letter weekdays span edge-to-edge cleanly
+  const charCount = Math.max(4, text.length);
+  const baseCqw = Math.min(31.5, Math.max(22, 168 / charCount));
+  const computedCqw = Number((baseCqw * safeScale).toFixed(2));
+
+  const sharedTypography: React.CSSProperties = {
+    fontSize: `${computedCqw}cqw`,
+    lineHeight: 0.78,
+    letterSpacing: '-0.032em',
+    fontWeight: 600,
+  };
+
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute inset-x-0 -bottom-[0.07em] z-10 pointer-events-none flex items-end justify-center overflow-hidden px-2"
+    >
+      <div className="relative inline-flex items-end justify-center whitespace-nowrap">
+        {/* Layer 1: translucent frosted milky gradient fill matching liquid glass reference */}
+        <span
+          className="font-sans select-none whitespace-nowrap"
+          style={{
+            ...sharedTypography,
+            backgroundImage:
+              'linear-gradient(180deg, rgba(255,255,255,0.52) 0%, rgba(255,255,255,0.28) 44%, rgba(255,255,255,0.18) 76%, rgba(255,255,255,0.26) 100%)',
+            WebkitBackgroundClip: 'text',
+            backgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            color: 'transparent',
+            filter:
+              'drop-shadow(0 6px 18px rgba(0,0,0,0.34)) drop-shadow(0 -1px 1px rgba(255,255,255,0.32))',
+          }}
+        >
+          {text}
+        </span>
+
+        {/* Layer 2: crisp beveled glass rim stroke with brighter top reflection */}
+        <span
+          className="font-sans select-none whitespace-nowrap absolute inset-0"
+          style={{
+            ...sharedTypography,
+            color: 'transparent',
+            WebkitTextFillColor: 'transparent',
+            WebkitTextStroke: '1.35px rgba(255,255,255,0.72)',
+            maskImage:
+              'linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.45) 48%, rgba(0,0,0,0.68) 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.45) 48%, rgba(0,0,0,0.68) 100%)',
+          }}
+        >
+          {text}
+        </span>
+
+        {/* Layer 3: subtle inner glossy highlight sheen across upper contour */}
+        <span
+          className="font-sans select-none whitespace-nowrap absolute inset-0"
+          style={{
+            ...sharedTypography,
+            backgroundImage:
+              'linear-gradient(180deg, rgba(255,255,255,0.58) 0%, rgba(255,255,255,0.06) 36%, transparent 65%)',
+            WebkitBackgroundClip: 'text',
+            backgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            color: 'transparent',
+          }}
+        >
+          {text}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function ChurchCalendarCard({
   recado,
   onClick,
@@ -379,16 +463,20 @@ export function ChurchCalendarCard({
   const coverSrc = recado.imageUrl?.trim() || CHURCH_LOGO_URL;
   const cropStyle = getRecadoCropImgStyle(recado.calendarCrop);
   const glassLabel = formatRecadoGlassLabel(recado);
-  const weekdayLower = getRecadoWeekdayLowercase(recado);
+  const weekdayLabel = getRecadoWeekdayLabel(recado);
+  const weekdaySize = normalizeCalendarWeekdaySize(recado.calendarWeekdaySize);
 
   const inner = (
     <div
       className={`group relative w-full ${
         compactPreview
-          ? 'aspect-[16/9.6] rounded-[24px]'
-          : 'aspect-[16/9.4] sm:aspect-[16/8.6] rounded-[28px]'
-      } overflow-hidden shadow-[0_16px_38px_-14px_rgba(0,0,0,0.55)] border border-white/15 select-none`}
-      style={{ backgroundColor: bgColor }}
+          ? 'aspect-[16/10.5] rounded-[24px]'
+          : 'aspect-[16/10.8] sm:aspect-[16/10.2] rounded-[28px]'
+      } overflow-hidden shadow-[0_18px_42px_-14px_rgba(0,0,0,0.6)] border border-white/15 select-none`}
+      style={{
+        backgroundColor: bgColor,
+        containerType: 'inline-size',
+      }}
     >
       {/* Adapted photo with zoom & X/Y framing */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -402,38 +490,25 @@ export function ChurchCalendarCard({
       />
 
       {/* Subtle legibility washes */}
-      <div className="absolute inset-x-0 top-0 h-[40%] bg-gradient-to-b from-black/45 via-black/15 to-transparent pointer-events-none" />
+      <div className="absolute inset-x-0 top-0 h-[36%] bg-gradient-to-b from-black/38 via-black/12 to-transparent pointer-events-none" />
       <div
-        className="absolute inset-x-0 bottom-0 h-[62%] pointer-events-none"
+        className="absolute inset-x-0 bottom-0 h-[56%] pointer-events-none"
         style={{
-          background: `linear-gradient(to top, ${bgColor}B8 0%, rgba(0,0,0,0.28) 45%, transparent 100%)`,
+          background: `linear-gradient(to top, ${bgColor}9E 0%, rgba(0,0,0,0.22) 48%, transparent 100%)`,
         }}
       />
 
-      {/* Top-left discrete glass pill: Subtítulo + Título */}
+      {/* Top-left discrete liquid glass pill: Subtítulo + Título */}
       {glassLabel && (
-        <div className="absolute top-3.5 left-3.5 sm:top-4 sm:left-4 z-10 max-w-[82%] px-3.5 py-1.5 rounded-full bg-white/18 backdrop-blur-xl border border-white/30 shadow-sm">
-          <span className="font-sans text-[12px] sm:text-[13px] font-semibold text-white tracking-tight truncate block drop-shadow-[0_1px_4px_rgba(0,0,0,0.35)]">
+        <div className="absolute top-3.5 left-3.5 sm:top-4 sm:left-4 z-10 max-w-[82%] px-4 py-1.5 rounded-full bg-white/[0.16] backdrop-blur-xl border border-white/45 shadow-[inset_0_1px_1px_rgba(255,255,255,0.58),inset_0_-1px_1px_rgba(255,255,255,0.18),0_6px_18px_rgba(0,0,0,0.22)]">
+          <span className="font-sans text-[12px] sm:text-[13px] font-semibold text-white tracking-tight truncate block drop-shadow-[0_1px_4px_rgba(0,0,0,0.3)]">
             {glassLabel}
           </span>
         </div>
       )}
 
-      {/* Giant bottom-cropped translucent lowercase weekday matching reference */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-2.5 sm:inset-x-4 -bottom-[0.17em] z-10 pointer-events-none flex items-end justify-center overflow-hidden"
-      >
-        <span
-          className={`font-sans font-extrabold lowercase text-white/62 leading-[0.82] tracking-[-0.045em] whitespace-nowrap drop-shadow-[0_4px_16px_rgba(0,0,0,0.28)] ${
-            compactPreview
-              ? 'text-[52px]'
-              : 'text-[clamp(56px,17vw,112px)]'
-          }`}
-        >
-          {weekdayLower}
-        </span>
-      </div>
+      {/* Giant liquid-glass weekday matching reference image */}
+      <GlassWeekdayText text={weekdayLabel} sizePct={weekdaySize} />
     </div>
   );
 
@@ -475,20 +550,22 @@ export function ChurchCalendarOverlay({
       aria-label="Semana da Igreja"
       className="fixed inset-0 z-[155] bg-[#0B0A09]/92 backdrop-blur-2xl flex flex-col overflow-hidden"
     >
-      <div className="pt-safe px-5 pt-5 pb-4 flex items-center justify-between gap-3 border-b border-white/10">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Voltar"
-            className="w-10 h-10 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div className="min-w-0">
-            <h2 className="font-display text-[24px] leading-none uppercase tracking-wide text-white truncate">
-              Semana da Igreja
-            </h2>
+      <div className="pt-safe border-b border-white/10">
+        <div className="px-5 pt-7 pb-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Voltar"
+              className="w-10 h-10 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h2 className="font-display text-[24px] leading-none uppercase tracking-wide text-white truncate">
+                Semana da Igreja
+              </h2>
+            </div>
           </div>
         </div>
       </div>

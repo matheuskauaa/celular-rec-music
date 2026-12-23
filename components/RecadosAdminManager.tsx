@@ -28,6 +28,7 @@ import {
 } from '@/lib/worship-data';
 import {
   ChurchRecado,
+  DEFAULT_CALENDAR_WEEKDAY_SIZE,
   DEFAULT_RECADO_CROP,
   RECADO_EVENT_PRESETS,
   RECADO_PALETTE_PRESETS,
@@ -38,11 +39,24 @@ import {
   formatRecadoShortWeekday,
   getRecadoCropImgStyle,
   getRecadoPalette,
-  getRecadoWeekdayLowercase,
+  getRecadoWeekdayLabel,
+  normalizeCalendarWeekdaySize,
   normalizeRecadoCrop,
 } from '@/lib/recados-types';
-import { ChurchBannerVisual, ChurchCalendarCard } from './ChurchNoticeBanner';
+import {
+  ChurchBannerVisual,
+  ChurchCalendarCard,
+  GlassWeekdayText,
+} from './ChurchNoticeBanner';
 import { CHURCH_LOGO_URL } from './WorshipUIHelpers';
+
+const DRAFT_RECADOS_KEY = 'rec-music-recados-draft-v1';
+
+interface RecadosDraftPayload {
+  updatedAt: string;
+  pendingCount: number;
+  recados: ChurchRecado[];
+}
 
 function getNextWeekdayIso(targetDay: number): string {
   const d = new Date();
@@ -138,7 +152,7 @@ function DraggableCropEditor({
 
       <div
         onPointerDown={handlePointerDown}
-        style={{ backgroundColor: bgColor }}
+        style={{ backgroundColor: bgColor, containerType: 'inline-size' }}
         className={`relative w-full ${aspectClass} rounded-2xl overflow-hidden border ${
           dragging ? 'border-[#E85D24] cursor-grabbing' : 'border-white/15 cursor-grab'
         } touch-none select-none`}
@@ -224,6 +238,7 @@ function createDraftRecado(existing?: ChurchRecado): ChurchRecado {
       playlistTarget: { ...existing.playlistTarget },
       bannerCrop: normalizeRecadoCrop(existing.bannerCrop),
       calendarCrop: normalizeRecadoCrop(existing.calendarCrop),
+      calendarWeekdaySize: normalizeCalendarWeekdaySize(existing.calendarWeekdaySize),
     };
   }
   return {
@@ -241,6 +256,7 @@ function createDraftRecado(existing?: ChurchRecado): ChurchRecado {
     customBgColor: undefined,
     bannerCrop: { ...DEFAULT_RECADO_CROP },
     calendarCrop: { ...DEFAULT_RECADO_CROP },
+    calendarWeekdaySize: DEFAULT_CALENDAR_WEEKDAY_SIZE,
     titleFontSizePx: 48,
     subtitleSizePx: 16,
     titleTracking: 'normal',
@@ -264,6 +280,7 @@ export default function RecadosAdminManager({
   >('mobile');
   const [syncing, setSyncing] = useState(false);
   const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(false);
+  const [pendingChangesCount, setPendingChangesCount] = useState(0);
   const [statusMsg, setStatusMsg] = useState<{
     kind: 'success' | 'error' | 'warning';
     text: string;
@@ -297,7 +314,28 @@ export default function RecadosAdminManager({
     return Array.from(labels);
   }, [catalogSessions]);
 
-  const loadFromServer = async () => {
+  const saveDraftLocally = (nextList: ChurchRecado[], nextCount: number) => {
+    try {
+      const payload: RecadosDraftPayload = {
+        updatedAt: new Date().toISOString(),
+        pendingCount: nextCount,
+        recados: nextList,
+      };
+      localStorage.setItem(DRAFT_RECADOS_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota issues
+    }
+  };
+
+  const clearLocalDraft = () => {
+    try {
+      localStorage.removeItem(DRAFT_RECADOS_KEY);
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const loadFromServer = async (discardDraft = false) => {
     setLoading(true);
     try {
       const res = await fetch('/api/github/recados', { cache: 'no-store' });
@@ -313,6 +351,15 @@ export default function RecadosAdminManager({
         }
         if (Array.isArray(json.data?.recados)) {
           setRecados(json.data.recados);
+        }
+        if (discardDraft) {
+          clearLocalDraft();
+          setHasUnsyncedChanges(false);
+          setPendingChangesCount(0);
+          setStatusMsg({
+            kind: 'success',
+            text: 'Rascunho descartado. Agenda recarregada diretamente do GitHub.',
+          });
         }
       }
     } catch {
@@ -336,13 +383,35 @@ export default function RecadosAdminManager({
             data?: { recados?: ChurchRecado[] };
           } | null
         ) => {
-          if (!mounted || !json) return;
-          if (json.target) {
+          if (!mounted) return;
+          if (json?.target) {
             setGithubTarget(
               `${json.target.repo} · ${json.target.filePath} (${json.target.branch})`
             );
           }
-          if (Array.isArray(json.data?.recados)) {
+
+          // Restore unsynced local draft if the admin was batching multiple edits
+          try {
+            const rawDraft = localStorage.getItem(DRAFT_RECADOS_KEY);
+            if (rawDraft) {
+              const parsed = JSON.parse(rawDraft) as RecadosDraftPayload;
+              if (parsed && Array.isArray(parsed.recados)) {
+                const count = Math.max(1, Number(parsed.pendingCount) || 1);
+                setRecados(parsed.recados);
+                setHasUnsyncedChanges(true);
+                setPendingChangesCount(count);
+                setStatusMsg({
+                  kind: 'warning',
+                  text: `Rascunho local carregado com ${count} alteração(ões) pendente(s). Continue editando e clique em "Registrar no GitHub" para publicar tudo de uma vez.`,
+                });
+                return;
+              }
+            }
+          } catch {
+            // Ignore malformed local draft
+          }
+
+          if (Array.isArray(json?.data?.recados)) {
             setRecados(json.data.recados);
           }
         }
@@ -363,6 +432,22 @@ export default function RecadosAdminManager({
     };
   }, []);
 
+  const commitLocalListChange = (
+    updater: (prev: ChurchRecado[]) => ChurchRecado[],
+    message: string
+  ) => {
+    const nextList = updater(recados);
+    const nextCount = pendingChangesCount + 1;
+    setRecados(nextList);
+    setHasUnsyncedChanges(true);
+    setPendingChangesCount(nextCount);
+    saveDraftLocally(nextList, nextCount);
+    setStatusMsg({
+      kind: 'success',
+      text: `${message} (${nextCount} alteração(ões) no rascunho — clique em "Registrar no GitHub" quando quiser publicar tudo).`,
+    });
+  };
+
   const handleSaveDraftToList = () => {
     if (!draft.title.trim() || !draft.dateIso) {
       setStatusMsg({
@@ -380,30 +465,32 @@ export default function RecadosAdminManager({
         draft.serviceTypeMatch.trim() ||
         `${draft.prefixLabel.trim()} ${draft.title.trim()}`.trim(),
       preacher: draft.preacher.trim(),
+      calendarWeekdaySize: normalizeCalendarWeekdaySize(draft.calendarWeekdaySize),
       updatedAt: new Date().toISOString(),
     };
 
-    setRecados((prev) => {
-      const idx = prev.findIndex((r) => r.id === clean.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = clean;
-        return copy;
-      }
-      return [clean, ...prev];
-    });
-    setHasUnsyncedChanges(true);
+    const isEdit = Boolean(editingId && recados.some((r) => r.id === clean.id));
+    commitLocalListChange(
+      (prev) => {
+        const idx = prev.findIndex((r) => r.id === clean.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = clean;
+          return copy;
+        }
+        return [clean, ...prev];
+      },
+      isEdit ? 'Edição salva no rascunho!' : 'Recado adicionado ao rascunho!'
+    );
     setEditingId(null);
     setDraft(createDraftRecado());
-    setStatusMsg({
-      kind: 'success',
-      text: 'Recado adicionado à lista! Clique em "Registrar no GitHub" para publicar.',
-    });
   };
 
   const handleDeleteRecado = (id: string) => {
-    setRecados((prev) => prev.filter((r) => r.id !== id));
-    setHasUnsyncedChanges(true);
+    commitLocalListChange(
+      (prev) => prev.filter((r) => r.id !== id),
+      'Remoção salva no rascunho!'
+    );
     if (editingId === id) {
       setEditingId(null);
       setDraft(createDraftRecado());
@@ -411,12 +498,13 @@ export default function RecadosAdminManager({
   };
 
   const handleToggleBanner = (id: string) => {
-    setRecados((prev) =>
-      prev.map((r) =>
-        r.id === id ? { ...r, showBannerOnPlay: !r.showBannerOnPlay } : r
-      )
+    commitLocalListChange(
+      (prev) =>
+        prev.map((r) =>
+          r.id === id ? { ...r, showBannerOnPlay: !r.showBannerOnPlay } : r
+        ),
+      'Exibição do banner atualizada no rascunho!'
     );
-    setHasUnsyncedChanges(true);
   };
 
   const handlePublishToGithub = async () => {
@@ -438,20 +526,22 @@ export default function RecadosAdminManager({
         data?: { recados?: ChurchRecado[] };
       };
       if (res.ok && json.ok) {
+        clearLocalDraft();
         if (Array.isArray(json.data?.recados)) {
           setRecados(json.data.recados);
         }
         setHasUnsyncedChanges(false);
+        setPendingChangesCount(0);
         setStatusMsg({
           kind: 'success',
-          text: 'recados.json registrado com sucesso no GitHub! O site já está atualizado.',
+          text: 'recados.json registrado com sucesso no GitHub! Todas as alterações já estão no ar.',
         });
       } else if (json.needsToken) {
         setStatusMsg({
           kind: 'warning',
           text:
             json.error ||
-            'Salvo localmente. Configure GITHUB_TOKEN para enviar direto ao GitHub ou baixe o arquivo.',
+            'Salvo localmente no rascunho. Configure GITHUB_TOKEN para enviar direto ao GitHub ou baixe o arquivo.',
         });
       } else {
         setStatusMsg({
@@ -515,20 +605,34 @@ export default function RecadosAdminManager({
           </h2>
           <p className="font-sans text-[12px] text-white/50 truncate mt-0.5">
             Destino: {githubTarget}
-            {hasUnsyncedChanges ? ' · Alterações pendentes' : ''}
+            {hasUnsyncedChanges
+              ? ` · ${pendingChangesCount} alteração(ões) no rascunho`
+              : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadFromServer()}
-            disabled={loading}
-            className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-white/80 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Recarregar</span>
-          </button>
+          {hasUnsyncedChanges ? (
+            <button
+              type="button"
+              onClick={() => void loadFromServer(true)}
+              disabled={loading}
+              className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-red-500/18 border border-white/10 hover:border-red-500/35 text-white/75 hover:text-red-200 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Descartar rascunho</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void loadFromServer(false)}
+              disabled={loading}
+              className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-white/80 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Recarregar</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -551,7 +655,11 @@ export default function RecadosAdminManager({
           >
             <Github className="w-4 h-4" />
             <span>
-              {syncing ? 'Publicando...' : 'Registrar no GitHub'}
+              {syncing
+                ? 'Publicando...'
+                : pendingChangesCount > 0
+                  ? `Registrar no GitHub (${pendingChangesCount})`
+                  : 'Registrar no GitHub'}
             </span>
           </button>
         </div>
@@ -928,26 +1036,70 @@ export default function RecadosAdminManager({
                       getRecadoPalette(draft.palettePreset).secondary
                     }
                     crop={normalizeRecadoCrop(draft.calendarCrop)}
-                    aspectClass="aspect-[16/9.6]"
+                    aspectClass="aspect-[16/10.5]"
                     overlayContent={
                       <>
-                        <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/55 to-transparent pointer-events-none" />
-                        <div className="absolute top-2.5 left-2.5 max-w-[78%] px-2.5 py-1 rounded-full bg-white/20 backdrop-blur-md border border-white/30 pointer-events-none">
+                        <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/50 to-transparent pointer-events-none" />
+                        <div className="absolute top-2.5 left-2.5 max-w-[78%] px-2.5 py-1 rounded-full bg-white/[0.16] backdrop-blur-md border border-white/45 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55)] pointer-events-none">
                           <span className="text-[10px] font-semibold text-white truncate block">
                             {formatRecadoGlassLabel(draft)}
                           </span>
                         </div>
-                        <div className="absolute inset-x-1 -bottom-[0.17em] flex justify-center overflow-hidden pointer-events-none">
-                          <span className="font-sans font-extrabold lowercase text-[38px] leading-[0.82] tracking-[-0.04em] text-white/62 whitespace-nowrap">
-                            {getRecadoWeekdayLowercase(draft)}
-                          </span>
-                        </div>
+                        <GlassWeekdayText
+                          text={getRecadoWeekdayLabel(draft)}
+                          sizePct={normalizeCalendarWeekdaySize(draft.calendarWeekdaySize)}
+                        />
                       </>
                     }
                     onChange={(next) =>
                       setDraft((prev) => ({ ...prev, calendarCrop: next }))
                     }
                   />
+                </div>
+
+                {/* Weekday Glass Text Size Control for Agenda */}
+                <div className="rounded-xl bg-[#0E0E12] border border-white/10 p-3.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[12px] font-bold text-white">
+                        Tamanho do dia da semana na agenda
+                      </p>
+                      <p className="text-[11px] text-white/45">
+                        Ajuste o tamanho da letra glass (&ldquo;{getRecadoWeekdayLabel(draft)}&rdquo;) no card do calendário.
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-white/[0.08] text-white text-[12px] font-bold tabular-nums shrink-0">
+                      {normalizeCalendarWeekdaySize(draft.calendarWeekdaySize)}%
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min={60}
+                      max={150}
+                      step={5}
+                      value={normalizeCalendarWeekdaySize(draft.calendarWeekdaySize)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          calendarWeekdaySize: Number(e.target.value),
+                        }))
+                      }
+                      className="flex-1 accent-[#E85D24]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          calendarWeekdaySize: DEFAULT_CALENDAR_WEEKDAY_SIZE,
+                        }))
+                      }
+                      className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-white/70 text-[10.5px] font-semibold cursor-pointer shrink-0"
+                    >
+                      Padrão
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
