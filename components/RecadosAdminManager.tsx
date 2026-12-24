@@ -1008,7 +1008,7 @@ export default function RecadosAdminManager({
                       getRecadoPalette(draft.palettePreset).secondary
                     }
                     crop={normalizeRecadoCrop(draft.bannerCrop)}
-                    aspectClass="aspect-[9/14] max-w-[210px] mx-auto"
+                    aspectClass="aspect-[9/16] max-w-[200px] mx-auto"
                     overlayContent={
                       <>
                         <div className="absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-black/65 via-black/25 to-transparent pointer-events-none" />
@@ -1218,7 +1218,7 @@ export default function RecadosAdminManager({
                 <div className="flex flex-col gap-2">
                   <label className="text-[11px] uppercase tracking-wider font-bold text-white/50 flex items-center gap-1.5">
                     <Music className="w-3.5 h-3.5" />
-                    <span>Botão Play do banner toca qual playlist?</span>
+                    <span>Botão de Playlist no banner abre qual playlist?</span>
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {(
@@ -1524,10 +1524,10 @@ export default function RecadosAdminManager({
             </div>
           ) : (
             <div
-              className={`border border-white/15 rounded-[30px] p-1.5 bg-[#0A0807] shadow-2xl transition-all ${
+              className={`border border-white/15 rounded-[30px] p-1.5 bg-[#0A0807] shadow-2xl transition-all aspect-[9/16] ${
                 previewDevice === 'mobile'
-                  ? 'w-[290px] h-[560px]'
-                  : 'w-full max-w-[420px] h-[540px]'
+                  ? 'w-[300px]'
+                  : 'h-[min(600px,78vh)] w-auto max-w-full'
               }`}
             >
               <ChurchBannerVisual

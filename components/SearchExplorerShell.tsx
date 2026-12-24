@@ -26,6 +26,7 @@ import {
 import { AnimatePresence } from 'motion/react';
 import {
   ChurchRecado,
+  buildRecadoPlaylistHref,
   getUpcomingRecados,
 } from '@/lib/recados-types';
 import ChurchNoticeBanner, { ChurchCalendarCard } from './ChurchNoticeBanner';
@@ -444,6 +445,8 @@ function SearchSongLink({
 interface SearchExplorerShellProps {
   initialSessions: WorshipSession[];
   initialPanel?: ExplorerPanel;
+  initialCulto?: string;
+  initialStyle?: string;
   weeklyTopSlugs?: string[];
   initialRecados?: ChurchRecado[];
 }
@@ -451,6 +454,8 @@ interface SearchExplorerShellProps {
 export default function SearchExplorerShell({
   initialSessions,
   initialPanel = 'overview',
+  initialCulto,
+  initialStyle,
   weeklyTopSlugs = [],
   initialRecados = [],
 }: SearchExplorerShellProps) {
@@ -463,8 +468,12 @@ export default function SearchExplorerShell({
   } = useGlobalPlayer();
   const [query, setQuery] = useState('');
   const [activePanel, setActivePanel] = useState<ExplorerPanel>(initialPanel);
-  const [selectedStyleBucket, setSelectedStyleBucket] = useState<string | null>(null);
-  const [selectedCultoLabel, setSelectedCultoLabel] = useState<string | null>(null);
+  const [selectedStyleBucket, setSelectedStyleBucket] = useState<string | null>(
+    initialStyle || null
+  );
+  const [selectedCultoLabel, setSelectedCultoLabel] = useState<string | null>(
+    initialCulto || null
+  );
   const [recados, setRecados] = useState<ChurchRecado[]>(initialRecados);
   const [selectedRecadoBanner, setSelectedRecadoBanner] = useState<ChurchRecado | null>(
     null
@@ -495,6 +504,15 @@ export default function SearchExplorerShell({
   useEffect(() => {
     primeSessionCache(initialSessions);
   }, [initialSessions, primeSessionCache]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      setActivePanel(initialPanel);
+      if (initialCulto !== undefined) setSelectedCultoLabel(initialCulto || null);
+      if (initialStyle !== undefined) setSelectedStyleBucket(initialStyle || null);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [initialPanel, initialCulto, initialStyle]);
 
   useEffect(() => {
     const handleReset = () => {
@@ -940,7 +958,17 @@ export default function SearchExplorerShell({
 
   const activeStyleGroup = useMemo(() => {
     if (!selectedStyleBucket) return stylesList[0] || null;
-    return stylesList.find((g) => g.id === selectedStyleBucket) || stylesList[0] || null;
+    const normTarget = normalizeSearchText(selectedStyleBucket);
+    return (
+      stylesList.find((g) => g.id === selectedStyleBucket) ||
+      stylesList.find(
+        (g) =>
+          normalizeSearchText(g.id) === normTarget ||
+          normalizeSearchText(g.label).includes(normTarget)
+      ) ||
+      stylesList[0] ||
+      null
+    );
   }, [selectedStyleBucket, stylesList]);
 
   // Upcoming church recados
@@ -964,8 +992,14 @@ export default function SearchExplorerShell({
 
   const activeCultoGroup = useMemo(() => {
     if (!selectedCultoLabel) return cultoGroups[0] || null;
+    const normTarget = normalizeSearchText(selectedCultoLabel);
+    const shortTarget = normTarget.replace(/\bculto\s+(de|da|do)\b/g, '').trim();
     return (
       cultoGroups.find((g) => g.label === selectedCultoLabel) ||
+      cultoGroups.find((g) => normalizeSearchText(g.label) === normTarget) ||
+      (shortTarget
+        ? cultoGroups.find((g) => normalizeSearchText(g.label).includes(shortTarget))
+        : undefined) ||
       cultoGroups[0] ||
       null
     );
@@ -1071,27 +1105,40 @@ export default function SearchExplorerShell({
   const handlePlayNoticePlaylist = useCallback(
     (targetRecado: ChurchRecado) => {
       setSelectedRecadoBanner(null);
-      const { kind, value } = targetRecado.playlistTarget;
-      const normVal = normalizeSearchText(value).replace(
-        /\bculto\s+(de|da|do)\b/g,
-        ''
-      ).trim();
-      let pool: WorshipSession[] = [];
-      if (kind === 'culto' && normVal) {
-        pool = chronologicalDesc.filter((s) =>
-          normalizeSearchText(s.badgeLabel || '').includes(normVal)
-        );
-      } else if (kind === 'style' && normVal) {
-        pool = chronologicalDesc.filter((s) =>
-          normalizeSearchText(s.styleCategory?.name || '').includes(normVal)
-        );
-      } else if (kind === 'recent') {
-        pool = chronologicalDesc.slice(0, 12);
+      const href = buildRecadoPlaylistHref(targetRecado);
+      const target = targetRecado.playlistTarget;
+      const valNorm = normalizeSearchText(target.value || '');
+      if (target.kind === 'culto' && target.value?.trim()) {
+        if (valNorm.includes('harpa')) {
+          setActivePanel('harpa');
+        } else if (valNorm.includes('ceia')) {
+          setActivePanel('ceia');
+        } else {
+          setActivePanel('cultos');
+          setSelectedCultoLabel(target.value.trim());
+        }
+      } else if (target.kind === 'style' && target.value?.trim()) {
+        if (valNorm.includes('harpa')) {
+          setActivePanel('harpa');
+        } else if (valNorm === 'classic' || valNorm.includes('classico')) {
+          setActivePanel('classic');
+        } else if (valNorm === 'animated' || valNorm.includes('animado')) {
+          setActivePanel('celebrate');
+        } else if (valNorm === 'calm' || valNorm === 'pray' || valNorm.includes('orar')) {
+          setActivePanel('pray');
+        } else {
+          setActivePanel('styles');
+          setSelectedStyleBucket(target.value.trim());
+        }
+      } else if (target.kind === 'recent') {
+        setActivePanel('recent');
+      } else {
+        setActivePanel('cultos');
       }
-      if (pool.length === 0) pool = chronologicalDesc;
-      launchOrderedPlayback(pool);
+      router.push(href);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [chronologicalDesc, launchOrderedPlayback]
+    [router]
   );
 
   // Globally unique collage images across Novidades (2 side-by-side) and all 10 cards (no repeats anywhere!)

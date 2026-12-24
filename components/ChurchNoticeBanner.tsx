@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Bell, BellRing, Church, Info, Mic2, Play, X, Calendar, ArrowLeft } from 'lucide-react';
+import { Bell, BellRing, Info, ListMusic, Mic2, X, Calendar, ArrowLeft } from 'lucide-react';
 import {
   ChurchRecado,
   formatRecadoCountdown,
@@ -211,21 +211,21 @@ export function ChurchBannerVisual({
         </div>
       </div>
 
-      {/* Bottom copy + 3 glass buttons + optional "Ir para a música" pill */}
+      {/* Bottom copy + side-by-side glass pills + 3 glass buttons + optional "Ir para a música" pill */}
       <div
-        className={`relative z-20 px-6 ${
+        className={`relative z-20 px-5 ${
           compactPreview ? 'pb-5' : 'pb-safe pb-8'
         } flex flex-col items-center text-center gap-3`}
       >
         {/* Countdown small crisp white label above subtitle */}
         {countdown && (
-          <span className="font-sans text-[12px] sm:text-[13px] font-semibold text-white/95 tracking-wide drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)] tabular-nums">
+          <span className="font-sans text-[12px] font-semibold text-white/95 tracking-wide drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)] tabular-nums">
             {countdown}
           </span>
         )}
 
         {/* Prefix + Bold Main Title */}
-        <div className="flex flex-col items-center">
+        <div className="flex flex-col items-center max-w-full">
           {recado.prefixLabel && (
             <span
               className="font-sans font-medium text-white/90 leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
@@ -242,17 +242,17 @@ export function ChurchBannerVisual({
           </h2>
         </div>
 
-        {/* Side-by-side glass pills: Singer/Preacher & Day/Time */}
-        <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+        {/* Always side-by-side on a single row across both mobile & notebook */}
+        <div className="flex flex-nowrap items-center justify-center gap-2 pt-0.5 max-w-full">
           {recado.preacher && (
-            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/16 backdrop-blur-xl border border-white/28 text-white text-[12px] sm:text-[12.5px] font-sans font-semibold shadow-sm whitespace-nowrap">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/16 backdrop-blur-xl border border-white/28 text-white text-[11.5px] font-sans font-semibold shadow-sm min-w-0 max-w-[60%]">
               <Mic2 className="w-3.5 h-3.5 text-white/90 shrink-0" />
-              <span>{recado.preacher}</span>
+              <span className="truncate">{recado.preacher}</span>
             </div>
           )}
 
           {shortWhen && (
-            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/16 backdrop-blur-xl border border-white/28 text-white text-[12px] sm:text-[12.5px] font-sans font-semibold shadow-sm whitespace-nowrap tabular-nums">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/16 backdrop-blur-xl border border-white/28 text-white text-[11.5px] font-sans font-semibold shadow-sm whitespace-nowrap shrink-0 tabular-nums">
               <Calendar className="w-3.5 h-3.5 text-white/90 shrink-0" />
               <span>{shortWhen}</span>
             </div>
@@ -297,11 +297,11 @@ export function ChurchBannerVisual({
             <button
               type="button"
               onClick={onPlayPlaylist}
-              aria-label="Ouvir louvores deste culto"
-              title="Ouvir louvores deste culto"
+              aria-label="Abrir playlist deste culto"
+              title="Abrir playlist"
               className="relative w-16 h-16 rounded-full bg-white/24 hover:bg-white/34 backdrop-blur-xl border border-white/45 text-white flex items-center justify-center shadow-[0_14px_34px_-6px_rgba(0,0,0,0.45)] transition-all cursor-pointer active:scale-92"
             >
-              <Play className="w-7 h-7 fill-white text-white ml-0.5" />
+              <ListMusic className="w-6.5 h-6.5 text-white" strokeWidth={2.2} />
               {!isUnlimited && typeof progressPct === 'number' && (
                 <svg
                   className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
@@ -333,11 +333,11 @@ export function ChurchBannerVisual({
             <button
               type="button"
               onClick={onOpenCalendar}
-              aria-label="Ver semana da igreja"
-              title="Semana da Igreja"
+              aria-label="Ver agenda da igreja"
+              title="Agenda da Igreja"
               className="w-13 h-13 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-xl border border-white/30 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90"
             >
-              <Church className="w-5 h-5" />
+              <Calendar className="w-5 h-5" />
             </button>
           </div>
         )}
@@ -752,8 +752,8 @@ export default function ChurchNoticeBanner({
       />
       <div className="hidden md:block absolute inset-0 bg-black/45 pointer-events-none" />
 
-      {/* Mobile: full viewport. Notebook/desktop: slightly wider preserving mobile-focused vertical composition */}
-      <div className="relative z-10 w-full h-full md:w-[min(560px,90vw)] md:h-[min(90vh,820px)] md:rounded-[34px] md:overflow-hidden md:shadow-[0_36px_90px_-15px_rgba(0,0,0,0.85)] md:ring-1 md:ring-white/15">
+      {/* Locked 9:16 portrait frame on notebook so image crop, text, pills & buttons match mobile 1:1 */}
+      <div className="relative z-10 w-full h-full md:h-[min(92vh,840px)] md:w-auto md:aspect-[9/16] md:max-w-[94vw] md:rounded-[34px] md:overflow-hidden md:shadow-[0_36px_90px_-15px_rgba(0,0,0,0.85)] md:ring-1 md:ring-white/15">
         <ChurchBannerVisual
           recado={activeRecado}
           nowMs={nowMs}

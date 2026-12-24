@@ -66,6 +66,7 @@ import ChurchNoticeBanner, {
 } from './ChurchNoticeBanner';
 import {
   ChurchRecado,
+  buildRecadoPlaylistHref,
   getNextBannerRecadoWithin24h,
   getUpcomingRecados,
 } from '@/lib/recados-types';
@@ -678,54 +679,10 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
   const handlePlayNoticePlaylist = useCallback(
     (recado: ChurchRecado) => {
       setActiveNoticeBanner(null);
-      const cached = Array.from(sessionCacheRef.current.values());
-      const norm = (v: string) =>
-        (v || '')
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase()
-          .trim();
-
-      const target = recado.playlistTarget;
-      let matching: WorshipSession[] = [];
-      if (target.kind === 'culto' && target.value) {
-        const q = norm(target.value);
-        matching = cached.filter((s) => norm(s.badgeLabel || '').includes(q));
-      } else if (target.kind === 'style' && target.value) {
-        matching = cached.filter(
-          (s) => classifyWorshipStyle(s.styleCategory?.name) === target.value
-        );
-      } else if (target.kind === 'recent') {
-        matching = [...cached].sort(
-          (a, b) =>
-            Date.parse(b.recordedIsoDate || b.createdAt || '') -
-            Date.parse(a.recordedIsoDate || a.createdAt || '')
-        );
-      } else {
-        matching = cached;
-      }
-
-      if (matching.length > 0) {
-        loadSessionIntoEngine(
-          matching[0],
-          { autoplay: true, freshQueue: true },
-          true
-        );
-        return;
-      }
-
-      // Fallback cleanly to Search page filtered by that category
-      if (target.kind === 'culto') {
-        router.push('/busca?panel=cultos');
-      } else if (target.kind === 'style') {
-        router.push('/busca?panel=styles');
-      } else if (target.kind === 'recent') {
-        router.push('/busca?panel=recent');
-      } else {
-        router.push('/busca');
-      }
+      setCalendarOverlayOpen(false);
+      router.push(buildRecadoPlaylistHref(recado));
     },
-    [loadSessionIntoEngine, router]
+    [router]
   );
 
   const syncRouteSession = useCallback(

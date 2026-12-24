@@ -30,10 +30,12 @@ type SearchPanelParam =
 export default async function BuscaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ panel?: string }>;
+  searchParams: Promise<{ panel?: string; culto?: string; style?: string }>;
 }) {
   const params = await searchParams;
   const rawPanel = (params?.panel || '').toLowerCase();
+  const initialCulto = typeof params?.culto === 'string' ? params.culto.trim() : '';
+  const initialStyle = typeof params?.style === 'string' ? params.style.trim() : '';
   const validPanels = new Set<SearchPanelParam>([
     'overview',
     'calendar',
@@ -63,6 +65,8 @@ export default async function BuscaPage({
     <SearchExplorerShell
       initialSessions={sessions}
       initialPanel={initialPanel}
+      initialCulto={initialCulto || undefined}
+      initialStyle={initialStyle || undefined}
       weeklyTopSlugs={weeklyTopSlugs}
       initialRecados={recadosData.recados}
     />

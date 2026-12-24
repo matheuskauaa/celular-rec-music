@@ -385,6 +385,33 @@ export function formatRecadoGlassLabel(
     .join(' ');
 }
 
+export function buildRecadoPlaylistHref(recado: ChurchRecado): string {
+  const norm = (v: string) =>
+    (v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+  const target = recado.playlistTarget;
+  if (target.kind === 'culto' && target.value?.trim()) {
+    const valNorm = norm(target.value);
+    if (valNorm.includes('harpa')) return '/busca?panel=harpa';
+    if (valNorm.includes('ceia')) return '/busca?panel=ceia';
+    return `/busca?panel=cultos&culto=${encodeURIComponent(target.value.trim())}`;
+  }
+  if (target.kind === 'style' && target.value?.trim()) {
+    const valNorm = norm(target.value);
+    if (valNorm.includes('harpa')) return '/busca?panel=harpa';
+    if (valNorm === 'classic' || valNorm.includes('classico')) return '/busca?panel=classic';
+    if (valNorm === 'animated' || valNorm.includes('animado')) return '/busca?panel=celebrate';
+    if (valNorm === 'calm' || valNorm === 'pray' || valNorm.includes('orar')) return '/busca?panel=pray';
+    return `/busca?panel=styles&style=${encodeURIComponent(target.value.trim())}`;
+  }
+  if (target.kind === 'recent') return '/busca?panel=recent';
+  return '/busca?panel=cultos';
+}
+
 export function getTrackingClass(tracking?: RecadoTitleTracking): string {
   switch (tracking) {
     case 'tight':
